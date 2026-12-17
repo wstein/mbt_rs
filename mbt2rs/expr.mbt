@@ -76,6 +76,11 @@ pub fn rust_print_expr(
         Macro(macro_name) => {
           buf.write_string(macro_name)
           buf.write_string("!(")
+          if (macro_name == "println" || macro_name == "print" ||
+              macro_name == "eprintln" || macro_name == "eprint" ||
+              macro_name == "panic") && !args.is_empty() {
+            buf.write_string("\"{}\", ")
+          }
           rust_print_arguments(buf, args)
           buf.write_char(')')
         }
@@ -170,7 +175,15 @@ pub fn rust_print_expr(
     // Control flow
     If(cond~, ifso~, ifnot~, ..) => {
       buf.write_string("if ")
-      rust_print_expr(buf, cond)
+      match cond {
+        Is(expr~, pat~, ..) => {
+          buf.write_string("let ")
+          rust_print_pattern(buf, pat)
+          buf.write_string(" = ")
+          rust_print_expr(buf, expr)
+        }
+        _ => rust_print_expr(buf, cond)
+      }
       buf.write_string(" {\n")
       rust_print_indent(buf, indent + 1)
       rust_print_expr(buf, ifso, indent=indent + 1)
@@ -671,14 +684,14 @@ pub fn rust_print_expr(
       rust_print_expr(buf, body, indent~)
     }
 
-    // Defer
-    Defer(..) =>
-      rust_todo(
-        buf,
-        "defer expression",
-        reason="MoonBit `defer` runs code at scope exit. Rust has no built-in defer.",
-        hint="Use a Drop guard: `let _guard = scopeguard::guard((), |_| { cleanup_code });` (scopeguard crate), or implement Drop on a wrapper struct.",
-      )
+    Defer(expr~, body~, ..) => {
+      let cleanup = StringBuilder::StringBuilder()
+      rust_print_expr(cleanup, expr, indent~)
+      rust_todo(buf, "defer expression", hint="Run at scope exit: \{cleanup}")
+      buf.write_char('\n')
+      rust_print_indent(buf, indent)
+      rust_print_expr(buf, body, indent~)
+    }
 
     // Hole
     Hole(kind~, ..) =>
@@ -827,8 +840,14 @@ pub fn rust_print_expr(
       rust_print_expr(buf, body, indent~)
       buf.write_string(" }")
     }
-    ErrDefer(..) =>
-      rust_todo(buf, "error defer", hint="Run cleanup in the Rust error path.")
+    ErrDefer(expr~, body~, ..) => {
+      let cleanup = StringBuilder::StringBuilder()
+      rust_print_expr(cleanup, expr, indent~)
+      rust_todo(buf, "error defer", hint="Run on error: \{cleanup}")
+      buf.write_char('\n')
+      rust_print_indent(buf, indent)
+      rust_print_expr(buf, body, indent~)
+    }
     Quantifier(..) | Implies(..) | ProofAssert(..) | ProofLet(..) =>
       rust_todo(
         buf,
@@ -850,9 +869,9 @@ fn rust_print_var(buf : StringBuilder, v : @syntax.Var) -> Unit {
   match v.name {
     Ident(name~) => buf.write_string(name)
     Dot(pkg~, id~) => {
-      buf.write_string(pkg)
+      buf.write_string(rust_path_segment(pkg))
       buf.write_string("::")
-      buf.write_string(id)
+      buf.write_string(rust_path_segment(id))
     }
   }
 }

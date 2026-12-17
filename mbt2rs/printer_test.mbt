@@ -943,7 +943,7 @@ test "rust: println macro" {
     (
       #|fn hello() -> Unit { println("hello") }
     ),
-    "fn hello() {\n    println!(\"hello\")\n}\n",
+    "fn hello() {\n    println!(\"{}\", \"hello\")\n}\n",
   )
 }
 
@@ -977,7 +977,7 @@ test "rust: for-each multi binder" {
       #|  }
       #|}
     ),
-    "fn print_pairs(arr: Vec<(i32, String)>) {\n    for (k, v) in arr {\n        println!(k.to_string())\n    }\n}\n",
+    "fn print_pairs(arr: Vec<(i32, String)>) {\n    for (k, v) in arr {\n        println!(\"{}\", k.to_string())\n    }\n}\n",
   )
 }
 
@@ -1014,5 +1014,39 @@ test "rust: C-style for loop" {
       #|}
     ),
     "fn sum_range() -> i32 {\n    let mut total = 0;\n    let mut i = 0;\n    while i < 10 {\n        total = total + i;\n        i = i + 1;\n    };\n    total\n}\n",
+  )
+}
+
+///|
+test "rust: dynamic and brace-containing output are data" {
+  assert_rust(
+    (
+      #|fn output(value : String) -> Unit {
+      #|  println(value)
+      #|  println("literal {braces}")
+      #|}
+    ),
+    "fn output(value: String) {\n    println!(\"{}\", value);\n    println!(\"{}\", \"literal {braces}\")\n}\n",
+  )
+}
+
+///|
+test "rust: a reserved qualified package name uses a raw identifier" {
+  assert_roundtrip("fn call() -> Unit { @async.wait() }", ["r#async::wait()"])
+}
+
+///|
+test "rust: defer preserves cleanup hint and all following statements" {
+  assert_roundtrip(
+    "fn finish() -> Int { defer cleanup(); let value = compute(); value }",
+    ["TODO(transpile): defer expression", "cleanup()", "let value = compute();", "value"],
+  )
+}
+
+///|
+test "rust: an if pattern binds variables in its branch" {
+  assert_roundtrip(
+    "fn found(input : Int?) -> Int { if input is Some(value) { value } else { 0 } }",
+    ["if let Some(value) = input", "value\n"],
   )
 }

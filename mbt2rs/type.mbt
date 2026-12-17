@@ -93,7 +93,7 @@ fn rust_print_long_ident(buf : StringBuilder, id : @syntax.LongIdent) -> Unit {
   match id {
     Ident(name~) => buf.write_string(rust_map_type_name(name))
     Dot(pkg~, id~) => {
-      buf.write_string(pkg)
+      buf.write_string(rust_path_segment(pkg))
       buf.write_string("::")
       buf.write_string(id)
     }
