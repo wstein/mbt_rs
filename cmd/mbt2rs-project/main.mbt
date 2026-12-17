@@ -87,12 +87,17 @@ async fn generate(config : String, run_check : Bool) -> Unit {
     let path = "\{generated}/\{name}"
     let temporary = "\{path}.tmp"
     let file = @fs.create(temporary, allow_existing=false)
-    defer @fs.remove(temporary, allow_missing=true)
+    let mut pending = true
+    defer {
+      if pending { @fs.remove(temporary, allow_missing=true) }
+    }
     {
       defer file.close()
       file.write(@utf8.encode(rust)[:])
     }
+    output_allowed(path)
     @fs.rename(temporary, path, replace=true)
+    pending = false
     println(path)
   }
   if run_check && project.check is [command, .. args] {
