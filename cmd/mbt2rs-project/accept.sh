@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+module=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$module"
+moon build --target native --target-dir "$tmp/build" cmd/mbt2rs-project
+tool="$tmp/build/native/debug/build/cmd/mbt2rs-project/mbt2rs-project.exe"
+mkdir -p "$tmp/probe/rust/src/generated"
+cd "$tmp/probe"
+cat > rust/Cargo.toml <<'EOF'
+[package]
+name = "mbt2rs-project-fixture"
+version = "0.1.0"
+edition = "2024"
+EOF
+cat > rust/src/lib.rs <<'EOF'
+#[path = "generated/answer.rs"]
+mod answer;
+pub fn run() -> i32 {
+    answer::or_zero(Some(42))
+}
+#[test]
+fn uses_generated_function() {
+    assert_eq!(run(), 42);
+}
+EOF
+cp rust/src/lib.rs adapter.before
+cat > answer.mbt <<'EOF'
+pub fn or_zero(v : Int?) -> Int { if v is Some(n) { n } else { 0 } }
+EOF
+cat > project.json <<'EOF'
+{
+  "crate_dir": "rust",
+  "sources": [{"input": "answer.mbt", "output": "answer.rs"}],
+  "adapters": ["src/lib.rs"],
+  "check": ["cargo", "test", "--offline"]
+}
+EOF
+"$tool" project.json --check
+grep -Fq 'if let Some(n) = v' rust/src/generated/answer.rs
+cmp adapter.before rust/src/lib.rs
+cp rust/src/generated/answer.rs answer.before
+"$tool" project.json
+cmp answer.before rust/src/generated/answer.rs
+cmp adapter.before rust/src/lib.rs
+sed 's/"answer.rs"/"..\/lib.rs"/' project.json > bad-project.json
+if "$tool" bad-project.json; then
+    echo 'project mode accepted an output path outside its generated directory' >&2
+    exit 1
+fi
+printf 'handwritten\n' > rust/src/generated/answer.rs
+if "$tool" project.json; then
+    echo 'project mode replaced handwritten code' >&2
+    exit 1
+fi
+test "$(cat rust/src/generated/answer.rs)" = handwritten
+cp answer.before rust/src/generated/answer.rs
+sed 's/"cargo", "test", "--offline"/"false"/' project.json > failing-check.json
+"$tool" failing-check.json
+if "$tool" failing-check.json --check; then
+    echo 'project mode hid a failing check' >&2
+    exit 1
+fi
+cmp adapter.before rust/src/lib.rs
+printf '%s\n' 'Project mode regenerates Rust, preserves adapters, and runs an explicit Cargo check.'

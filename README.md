@@ -51,6 +51,40 @@ let rust_code = @mbt2rs.to_rust(impls)
 // → "fn add(x: i32, y: i32) -> i32 {\n    x + y\n}\n"
 ```
 
+### MoonBit → Rust project mode
+
+Use a JSON manifest to regenerate a named set of files in an existing Rust
+crate. Paths are relative to the manifest. Create the crate's
+`src/generated/` directory and connect the generated modules from your
+handwritten Rust adapter.
+
+```json
+{
+  "crate_dir": "rust",
+  "sources": [{"input": "moonbit/domain.mbt", "output": "domain.rs"}],
+  "adapters": ["src/lib.rs"],
+  "check": ["cargo", "check", "--locked"]
+}
+```
+
+```sh
+moon run --target native cmd/mbt2rs-project -- /path/to/project.json
+moon run --target native cmd/mbt2rs-project -- /path/to/project.json --check
+```
+
+Each output is a filename directly under `src/generated/`. Regeneration
+replaces only files carrying this tool's generation marker. The listed
+adapter files are verified and left untouched. With `--check`, the tool
+runs the manifest's argument vector in the Rust crate directory and reports
+failure if the command fails. Use that option with a manifest you trust.
+The selected files are generated independently. Existing generated modules
+that are removed from the manifest remain on disk.
+
+The project command uses the same syntax conversion as the library. It does
+not supply missing Rust APIs or runtime adapters, and TODO comments still
+require review before generated code is used. The existing library and
+single-file API are available independently.
+
 ### Quality Report
 
 ```bash

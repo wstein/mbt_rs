@@ -1,0 +1,11 @@
+import {
+  "mizchi/mbt_rs/mbt2rs",
+  "moonbitlang/parser",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+}
+pkgtype(kind: "executable")
