@@ -126,13 +126,19 @@ pub fn rust_print_expr(
     }
 
     // Operators
+    Infix(op={ name: Ident(name="..<" | "..=" as range), .. }, lhs~, rhs~, ..) => {
+      rust_print_expr(buf, lhs, indent~)
+      buf.write_string(if range == "..<" { ".." } else { "..=" })
+      rust_print_expr(buf, rhs, indent~)
+    }
     Infix(op~, lhs~, rhs~, ..) => {
       rust_print_expr(buf, lhs, indent~)
       buf.write_char(' ')
       rust_print_var(buf, op)
       buf.write_char(' ')
       rust_print_expr(buf, rhs, indent~)
-      if lhs is DotApply(method_name={name:"$unit",..},..) && rhs is Constant(c=Char(_),..) {
+      if lhs is DotApply(method_name={ name: "$unit", .. }, ..) &&
+        rhs is Constant(c=Char(_), ..) {
         buf.write_string(" as u16")
       }
     }
@@ -195,23 +201,7 @@ pub fn rust_print_expr(
     // Control flow
     If(cond~, ifso~, ifnot~, ..) => {
       buf.write_string("if ")
-      match cond {
-        Infix(op={name:Ident(name="&&"),..},lhs=Is(expr~,pat~,..),rhs~,..) => {
-          buf.write_string("let ")
-          rust_print_pattern(buf,pat)
-          buf.write_string(" = ")
-          rust_print_expr(buf,expr)
-          buf.write_string(" && ")
-          rust_print_expr(buf,rhs)
-        }
-        Is(expr~, pat~, ..) => {
-          buf.write_string("let ")
-          rust_print_pattern(buf, pat)
-          buf.write_string(" = ")
-          rust_print_expr(buf, expr)
-        }
-        _ => rust_print_expr(buf, cond)
-      }
+      rust_print_condition(buf, cond)
       buf.write_string(" {\n")
       rust_print_indent(buf, indent + 1)
       rust_print_expr(buf, ifso, indent=indent + 1)
@@ -260,7 +250,7 @@ pub fn rust_print_expr(
         None => ()
       }
       buf.write_string("while ")
-      rust_print_expr(buf, loop_cond, indent~)
+      rust_print_condition(buf, loop_cond)
       buf.write_string(" {\n")
       rust_print_indent(buf, indent + 1)
       rust_print_expr(buf, loop_body, indent=indent + 1)
@@ -584,42 +574,67 @@ pub fn rust_print_expr(
       rust_print_arguments(buf, args)
       buf.write_char(')')
     }
-    DotApply(self~, method_name={name:"to_double",..}, args=Empty,return_self=false,..) => {
+    DotApply(
+      self~,
+      method_name={ name: "to_double", .. },
+      args=Empty,
+      return_self=false,
+      ..
+    ) => {
       buf.write_char('(')
-      rust_print_expr(buf,self)
+      rust_print_expr(buf, self)
       buf.write_string(" as f64)")
     }
-    DotApply(self=DotApply(method_name={name:"chars",..},..) as iter,method_name={name:"filter",..},args=More({value:Function(func~,..),..},tail=Empty),..) => {
-      rust_print_expr(buf,iter)
+    DotApply(
+      self=DotApply(method_name={ name: "chars", .. }, ..) as iter,
+      method_name={ name: "filter", .. },
+      args=More({ value: Function(func~, ..), .. }, tail=Empty),
+      ..
+    ) => {
+      rust_print_expr(buf, iter)
       buf.write_string(".filter(|&")
-      rust_print_closure_params(buf,func.parameters)
+      rust_print_closure_params(buf, func.parameters)
       buf.write_string("| { ")
-      rust_print_expr(buf,func.body)
+      rust_print_expr(buf, func.body)
       buf.write_string(" })")
     }
-    DotApply(self~,method_name={name:"$usize",..},..) => {
+    DotApply(self~, method_name={ name: "$usize", .. }, ..) => {
       buf.write_string("((")
-      rust_print_expr(buf,self)
+      rust_print_expr(buf, self)
       buf.write_string(") as usize)")
     }
-    DotApply(self~,method_name={name:"$i32",..},..) => {
+    DotApply(self~, method_name={ name: "$i32", .. }, ..) => {
       buf.write_string("((")
-      rust_print_expr(buf,self)
+      rust_print_expr(buf, self)
       buf.write_string(") as i32)")
     }
-    DotApply(self~,method_name={name:"$unit",..}, args=More({value,..},..),..) => {
-      rust_print_expr(buf,self)
+    DotApply(
+      self~,
+      method_name={ name: "$unit", .. },
+      args=More({ value, .. }, ..),
+      ..
+    ) => {
+      rust_print_expr(buf, self)
       buf.write_string(".encode_utf16().nth((")
-      rust_print_expr(buf,value)
+      rust_print_expr(buf, value)
       buf.write_string(") as usize).expect(\"string index out of bounds\")")
     }
-    DotApply(self~,method_name={name:"$trim"|"$trim_start"|"$trim_end" as op,..},args=More({value,..},..),..) => {
-      rust_print_expr(buf,self)
-      buf.write_string(match op { "$trim_start"=> ".trim_start_matches("
-"$trim_end" => ".trim_end_matches("
-_=>".trim_matches(" })
+    DotApply(
+      self~,
+      method_name={ name: "$trim" | "$trim_start" | "$trim_end" as op, .. },
+      args=More({ value, .. }, ..),
+      ..
+    ) => {
+      rust_print_expr(buf, self)
+      buf.write_string(
+        match op {
+          "$trim_start" => ".trim_start_matches("
+          "$trim_end" => ".trim_end_matches("
+          _ => ".trim_matches("
+        },
+      )
       buf.write_string("|ch| ")
-      rust_print_expr(buf,value)
+      rust_print_expr(buf, value)
       buf.write_string(".contains(ch))")
     }
     DotApply(self~, method_name={ name: "$await", .. }, ..) => {
@@ -634,7 +649,7 @@ _=>".trim_matches(" })
       rust_print_expr(buf, self)
       buf.write_char('.')
       let mapped = if is_split_iterator(self) &&
-        ["filter", "map", "collect","all","any"].contains(method_name.name) {
+        ["filter", "map", "collect", "all", "any"].contains(method_name.name) {
         if method_name.name == "collect" {
           "collect::<Vec<_>>"
         } else {
@@ -803,6 +818,23 @@ _=>".trim_matches(" })
     }
 
     // Guard
+    Guard(cond=Is(expr~, pat~, ..), otherwise~, body~, ..) => {
+      buf.write_string("let ")
+      rust_print_pattern(buf, pat)
+      buf.write_string(" = ")
+      rust_print_expr(buf, expr)
+      buf.write_string(" else {\n")
+      rust_print_indent(buf, indent + 1)
+      match otherwise {
+        Some(exit) => rust_print_expr(buf, exit, indent=indent + 1)
+        None => buf.write_string("panic!(\"guard failed\")")
+      }
+      buf.write_char('\n')
+      rust_print_indent(buf, indent)
+      buf.write_string("};\n")
+      rust_print_indent(buf, indent)
+      rust_print_expr(buf, body, indent~)
+    }
     Guard(cond~, otherwise~, body~, ..) => {
       buf.write_string("if !(")
       rust_print_expr(buf, cond)
@@ -1118,5 +1150,26 @@ fn is_split_iterator(expr : @syntax.Expr) -> Bool {
     DotApply(self~, method_name={ name: "filter" | "map", .. }, ..) =>
       is_split_iterator(self)
     _ => false
+  }
+}
+
+///|
+/// A matches! invocation discards every binder at the end of the macro.
+/// In a condition Rust 2024 let chains extend each binding over the remaining
+/// conjuncts and the consequent. Keep disjunctions inside expressions.
+fn rust_print_condition(buf : StringBuilder, expr : @syntax.Expr) -> Unit {
+  match expr {
+    Infix(op={ name: Ident(name="&&"), .. }, lhs~, rhs~, ..) => {
+      rust_print_condition(buf, lhs)
+      buf.write_string(" && ")
+      rust_print_condition(buf, rhs)
+    }
+    Is(expr~, pat~, ..) => {
+      buf.write_string("let ")
+      rust_print_pattern(buf, pat)
+      buf.write_string(" = ")
+      rust_print_expr(buf, expr)
+    }
+    _ => rust_print_expr(buf, expr)
   }
 }

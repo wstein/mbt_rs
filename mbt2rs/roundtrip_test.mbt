@@ -254,3 +254,35 @@ test "defer on a receiver must also run when the future is dropped" {
   assert_true(rust.contains("fn release(&mut self)"),msg=rust)
   assert_true(rust.contains(".busy = false"),msg=rust)
 }
+
+///|
+test "project distinguishes one replacement from all and resolves optional puns" {
+  let source =
+    #|fn words(text : String, all? : Bool = false) -> String {
+    #|  if all { text.replace_all(old=":", new=" ") } else { text.replace(old=":", new=" ") }
+    #|}
+    #|fn display(text : String, all : Bool) -> String { words(text, all~) }
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let rust = @mbt2rs.to_rust_project(items, source)
+  assert_false(rust.contains("compile_error!("),msg=rust)
+  assert_true(rust.contains(".replace(\":\", \" \")"),msg=rust)
+  assert_true(rust.contains(".replacen(\":\", \" \", 1)"),msg=rust)
+  assert_true(rust.contains("Some(all)"),msg=rust)
+}
+
+///|
+test "an if chain keeps bindings in scope across nested conjunctions" {
+  assert_roundtrip(
+    "fn pick(a : Int?, b : Int?) -> Int { if a is Some(x) && x > 0 && b is Some(y) && y > x { y } else { 0 } }",
+    ["if let Some(x) = a && x > 0 && let Some(y) = b && y > x {"],
+  )
+}
+
+///|
+test "guard-bound variables and exclusive ranges remain usable" {
+  assert_roundtrip(
+    "fn sum(last : Int?) -> Int { guard last is Some(n) else { return 0 }; let mut x = 0; for i in 0..<n { x += i }; x }",
+    ["let Some(n) = last else {", "for i in 0..n {"],
+  )
+}

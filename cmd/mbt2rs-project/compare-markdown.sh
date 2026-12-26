@@ -39,6 +39,9 @@ test "markdown comparison" {
     println("OBS " + md_cells(row).join("!"))
     println("OBS " + md_table_start(row, divider).to_string())
   }
+  for text in ["before<!-- hidden -->after", "a<!--one-->b<!--two-->c", "a<!--open", "`<!-- inside -->`", "```\n<!-- inside -->\n```\n<!-- out -->", "🌊<!--🌱-->✅"] {
+    println("OBS " + md_strip_comments(text).replace_all(old="\n", new="~"))
+  }
 }
 MBT
 (
@@ -46,10 +49,10 @@ MBT
     moon test --target native --filter 'markdown comparison' .
 ) > "$tmp/log"
 grep '^OBS ' "$tmp/log" > "$tmp/moon"
-test "$(wc -l < "$tmp/moon")" = 333
+test "$(wc -l < "$tmp/moon")" = 339
 sed -n '/^pub fn clean_text(/,/^}$/p' "$generated/model.rs" > "$tmp/compare.rs"
 sed -n '/^fn md_word(/,/^}$/p; /^fn md_hex(/,/^}$/p; /^fn md_target(/,/^}$/p' "$generated/markdown.rs" >> "$tmp/compare.rs"
-sed -n '/^fn mbt_string_slice(/,/^}$/p; /^fn md_atx(/,/^}$/p; /^fn md_word_char(/,/^}$/p; /^fn md_marker(/,/^}$/p; /^fn md_open_fence(/,/^}$/p; /^fn md_closes(/,/^}$/p; /^fn md_rule(/,/^}$/p; /^fn md_item(/,/^}$/p; /^fn md_cells(/,/^}$/p; /^fn md_table_start(/,/^}$/p' "$generated/markdown.rs" >> "$tmp/compare.rs"
+sed -n '/^fn mbt_string_slice(/,/^}$/p; /^fn md_atx(/,/^}$/p; /^fn md_word_char(/,/^}$/p; /^fn md_marker(/,/^}$/p; /^fn md_open_fence(/,/^}$/p; /^fn md_closes(/,/^}$/p; /^fn md_rule(/,/^}$/p; /^fn md_item(/,/^}$/p; /^fn md_cells(/,/^}$/p; /^fn md_table_start(/,/^}$/p; /^fn md_strip_comments(/,/^\/\/ MoonBit declaration /p; /^fn mbt_string_find(/,/^}$/p' "$generated/markdown.rs" >> "$tmp/compare.rs"
 cat >> "$tmp/compare.rs" <<'RS'
 fn main() {
     for i in 0..=255u8 {
@@ -79,6 +82,9 @@ fn main() {
     for (row, divider) in [("a", "-"), ("x|y", "-|-"), ("| x | y |", "|:--|--:|"), ("a|b", "-"), ("a||b", "|-||-|"), ("| 😀 | a |", "|:-:|--|"), (" | a | b |", " : | - ")] {
         println!("OBS {}", md_cells(row.to_owned()).join("!"));
         println!("OBS {}", md_table_start(row.to_owned(), divider.to_owned()));
+    }
+    for text in ["before<!-- hidden -->after", "a<!--one-->b<!--two-->c", "a<!--open", "`<!-- inside -->`", "```\n<!-- inside -->\n```\n<!-- out -->", "🌊<!--🌱-->✅"] {
+        println!("OBS {}", md_strip_comments(text.to_owned()).replace("\n","~"));
     }
 }
 RS

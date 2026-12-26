@@ -887,7 +887,7 @@ impl @syntax.IterVisitor for ProjectAudit with fn visit_Expr(self, expr) {
       ..
     ) => ()
     DotApply(
-      method_name={ name: "replace", .. },
+      method_name={ name: "replace" | "replace_all", .. },
       args=More(
         { kind: Labelled({ name: "old", .. }), .. },
         tail=More({ kind: Labelled({ name: "new", .. }), .. }, tail=Empty),

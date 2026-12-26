@@ -32,8 +32,7 @@ fn ProjectEffects::call(
 ) -> @syntax.Expr {
   guard expr
     is Apply(func=Ident(id={ name: Ident(name~), .. }, ..) as func, args~, loc~) &&
-    self.declarations.get(name) is Some(decl) &&
-    decl.is_async is Some(_) else {
+    self.declarations.get(name) is Some(decl) else {
     return @syntax.MapVisitor::visit_Expr(@syntax.MapVisitor::base(self), expr)
   }
   let values : Array[@syntax.Argument] = []
@@ -86,6 +85,7 @@ fn ProjectEffects::call(
     }
   }
   let call = @syntax.Expr::Apply(func~, args=@list.List(values[:]), loc~)
+  guard decl.is_async is Some(_) else { return call }
   let result = rust_method(call, "$await", [])
   if caught || decl.error_type is Noraise(..) {
     result
@@ -133,10 +133,14 @@ fn ProjectEffects::caught(
 ///|
 impl @syntax.MapVisitor for ProjectEffects with fn visit_Expr(self, expr) {
   match expr {
-    Apply(func=Ident(id={ name: Ident(name~), .. }, ..), ..) if self.declarations.get(
+    Apply(func=Ident(id={ name: Ident(name~), .. }, ..), args~, ..) if self.declarations.get(
         name,
       )
-      is Some({ is_async: Some(_), .. }) => self.call(expr, caught=false)
+      is Some(decl) &&
+      (
+        decl.is_async is Some(_) ||
+        args.iter().any(fn(a) { !(a.kind is Positional) })
+      ) => self.call(expr, caught=false)
     Ident(id={ name: Ident(name="self"), .. }, loc~) if self.receiver != "self" =>
       Ident(id={ name: Ident(name=self.receiver), loc, }, loc~)
     Try(

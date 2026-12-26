@@ -65,6 +65,7 @@ pub fn rust_lookup_method(method_name : String) -> String {
     "to_upper" => "to_uppercase"
     "has_prefix" => "starts_with"
     "has_suffix" => "ends_with"
+    "replace_all" => "replace"
     "replace" => "replace"
     // === Bytes ===
     "to_bytes" => "as_bytes" // String.to_bytes() → .as_bytes()
