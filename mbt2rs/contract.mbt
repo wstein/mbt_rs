@@ -67,7 +67,7 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Expr(self, expr) {
     ProofAssert(expr=_, loc=_) => false
     ProofLet(binder=_, expr=_, loc=_) => false
     Unit(loc=_, faked=_) => true
-    Break(arg=_, label~, loc=_) => label is None
+    Break(arg~, label~, loc=_) => arg is None && label is None
     Continue(args~, label~, loc=_) => args.is_empty() && label is None
     For(
       binders=_,
@@ -105,7 +105,11 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Expr(self, expr) {
       loc=_,
     ) =>
       !catch_.is_empty() &&
-      catch_.iter().all(fn(c) { c.guard_ is None }) &&
+      catch_
+      .iter()
+      .all(fn(c) {
+        c.guard_ is None && (c.pattern is Any(loc=_) || c.pattern is Var(_))
+      }) &&
       (
         try_else is None ||
         (
@@ -352,4 +356,13 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_ConstrDecl(self, decl) {
     self.reject = true
   }
   @syntax.IterVisitor::visit_ConstrDecl(@syntax.IterVisitor::base(self), decl)
+}
+
+///|
+impl @syntax.IterVisitor for SourceAudit with fn visit_FieldDecl(self, field) {
+  let { name: _, ty: _, mut_: _, vis: _, loc: _, attrs, doc: _, } = field
+  if !attrs.is_empty() {
+    self.reject = true
+  }
+  @syntax.IterVisitor::visit_FieldDecl(@syntax.IterVisitor::base(self), field)
 }

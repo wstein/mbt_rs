@@ -69,7 +69,11 @@ left, right = map(results, sys.argv[1:])
 assert left == right, (left, right)
 PY
 # Changing the alias allocator must be visible even when both Rust builds work.
-sed 's/table.len() + 1/table.len() + 2/' "$tmp/compare.rs" > "$tmp/mutated.rs"
+sed 's/i32::wrapping_add(((table.len()) as i32), 1)/i32::wrapping_add(((table.len()) as i32), 2)/' "$tmp/compare.rs" > "$tmp/mutated.rs"
+if cmp -s "$tmp/compare.rs" "$tmp/mutated.rs"; then
+    echo 'alias allocator mutation did not match generated code' >&2
+    exit 1
+fi
 rustc --edition 2024 "$tmp/mutated.rs" -o "$tmp/mutated"
 "$tmp/mutated" > "$tmp/wrong"
 if cmp -s "$tmp/wrong" "$tmp/rust"; then

@@ -155,10 +155,55 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
     ) {
     self.strings.push(binder.name)
   }
+  // Keep the numeric fact lexical. A shadowing nonnumeric binder must
+  // not reuse an outer proof for an operation on a different type.
+  let binding_fact = match expr {
+    Let(pattern=Var(binder), expr=value, ..)
+    | LetMut(binder~, expr=value, ..) =>
+      Some((binder.name, self.integer_width(value)))
+    _ => None
+  }
+  let previous_type = if binding_fact is Some((name, width)) {
+    let old = self.records.get(name)
+    self.records[name] = width.unwrap_or("")
+    old
+  } else {
+    None
+  }
+  let loop_types = []
+  if expr is For(binders~, ..) {
+    for pair in binders {
+      let (binder, initial) = pair
+      loop_types.push(
+        (
+          binder.name,
+          self.records.get(binder.name),
+          self.integer_width(initial),
+        ),
+      )
+    }
+    for fact in loop_types {
+      let (name, _, width) = fact
+      self.records[name] = width.unwrap_or("")
+    }
+  }
   let mapped = @syntax.MapVisitor::visit_Expr(
     @syntax.MapVisitor::base(self),
     expr,
   )
+  for fact in loop_types {
+    let (name, old, _) = fact
+    match old {
+      Some(ty) => self.records[name] = ty
+      None => self.records.remove(name)
+    }
+  }
+  if binding_fact is Some((name, _)) {
+    match previous_type {
+      Some(ty) => self.records[name] = ty
+      None => self.records.remove(name)
+    }
+  }
   while self.char_vectors.length() > char_depth {
     ignore(self.char_vectors.pop())
   }
@@ -172,17 +217,18 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
     ignore(self.iter_vars.pop())
   }
   match mapped {
-    Infix(op={ name: Ident(name="+" | "-" | "*" as op), .. }, lhs~, rhs~, loc~) if self.int32_operand(
+    Infix(op={ name: Ident(name="+" | "-" | "*" as op), .. }, lhs~, rhs~, loc~) if self.integer_width(
         lhs,
-      ) &&
-      self.int32_operand(rhs) => {
+      )
+      is Some(width) &&
+      self.integer_width(rhs) == Some(width) => {
       let method_id = match op {
         "+" => "wrapping_add"
         "-" => "wrapping_sub"
         _ => "wrapping_mul"
       }
       Apply(
-        func=Ident(id={ name: Dot(pkg="i32", id=method_id), loc, }, loc~),
+        func=Ident(id={ name: Dot(pkg=width, id=method_id), loc, }, loc~),
         args=@list.List([
           { kind: Positional, value: lhs, },
           { kind: Positional, value: rhs, },
@@ -473,7 +519,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
         loc~,
       )
       if self.error_owner == Some(owner) {
-        return Raise(err_value=variant,loc~)
+        return Raise(err_value=variant, loc~)
       }
       let boxed = @syntax.Expr::Apply(
         func=Ident(id={ name: Dot(pkg="Box", id="new"), loc, }, loc~),
@@ -512,7 +558,15 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
     }
     ArrayGet(array~, index~, loc~) =>
       DotApply(
-        self=ArrayGet(array~, index~, loc~),
+        self=ArrayGet(
+          array~,
+          index=if self.integer_width(index) == Some("i32") {
+            rust_method(index, "$usize", [])
+          } else {
+            index
+          },
+          loc~,
+        ),
         method_name={ name: "clone", loc, },
         args=@list.List([]),
         return_self=false,
@@ -576,7 +630,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       self.maps.contains(name) ||
       self.records.get(name)
       is Some("Array" | "ArrayView" | "Bytes" | "BytesView") =>
-      rust_method(receiver, "len", [])
+      rust_method(rust_method(receiver, "len", []), "$i32", [])
     ArrayGetSlice(
       array=Ident(id={ name: Ident(name~), .. }, ..) as input,
       start_index~,
@@ -694,7 +748,18 @@ fn lower_project_item(
     slice_used: context.slice_used,
     context,
     raising,
-    error_owner: if item is TopFuncDef(fun_decl={error_type:ErrorType(ty=Name(constr_id={id:Ident(name~),..},..)),..},..) {Some(name)} else {None},
+    error_owner: if item
+      is TopFuncDef(
+        fun_decl={
+          error_type: ErrorType(ty=Name(constr_id={ id: Ident(name~), .. }, ..)),
+          ..
+        },
+        ..
+      ) {
+      Some(name)
+    } else {
+      None
+    },
     owned_tuple: item
     is TopFuncDef(
       fun_decl={ return_type: Some(Option(ty=Tuple(..), ..) | Tuple(..)), .. },
@@ -920,6 +985,8 @@ impl @syntax.IterVisitor for ProjectAudit with fn visit_Expr(self, expr) {
   let before_continue = self.continues
   @syntax.IterVisitor::visit_Expr(@syntax.IterVisitor::base(self), expr)
   match expr {
+    Infix(op={ name: Ident(name="+" | "-" | "*"), .. }, ..) =>
+      self.reject = true
     Break(label~, ..) => {
       self.breaks += 1
       if label is Some(_) {
@@ -981,30 +1048,42 @@ fn project_rejects(item : @syntax.Impl) -> Bool {
 }
 
 ///|
-/// Only use an i32 intrinsic for an unambiguous default integer operation.
-fn ProjectLowering::int32_operand(
+/// Map only evidence from literals, typed parameters, simple aliases
+/// and earlier intrinsic calls. Do not select a width based on return type.
+fn ProjectLowering::integer_width(
   self : ProjectLowering,
   e : @syntax.Expr,
-) -> Bool {
+) -> String? {
   match e {
-    Constant(c=Int(_), ..) => true
+    DotApply(method_name={ name: "$i32", .. }, ..) => Some("i32")
+    DotApply(
+      method_name={ name: "unwrap_or", .. },
+      args=More(arg, tail=Empty),
+      ..
+    ) => self.integer_width(arg.value)
+    Constant(c=Int(_), ..) => Some("i32")
+    Constant(c=UInt(_), ..) => Some("u32")
+    Constant(c=Int64(_), ..) => Some("i64")
+    Constant(c=UInt64(_), ..) => Some("u64")
     Ident(id={ name: Ident(name~), .. }, ..) =>
-      self.records.get(name) is Some("Int" | "Int32")
+      match self.records.get(name) {
+        Some("Int" | "Int32") => Some("i32")
+        Some("UInt" | "UInt32") => Some("u32")
+        Some("Int64") => Some("i64")
+        Some("UInt64") => Some("u64")
+        Some("i32" | "u32" | "i64" | "u64") as proven => proven
+        _ => None
+      }
     Apply(
       func=Ident(
         id={
-          name: Dot(
-            pkg="i32",
-            id="wrapping_add"
-            | "wrapping_sub"
-            | "wrapping_mul",
-          ),
+          name: Dot(pkg~, id="wrapping_add" | "wrapping_sub" | "wrapping_mul"),
           ..
         },
         ..
       ),
       ..
-    ) => true
-    _ => false
+    ) if ["i32", "i64", "u32", "u64"].contains(pkg) => Some(pkg)
+    _ => None
   }
 }

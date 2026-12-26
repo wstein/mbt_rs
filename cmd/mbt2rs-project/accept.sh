@@ -5,6 +5,7 @@ module=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$module"
+python3 cmd/mbt2rs-project/check-schema.py
 moon build --target native --target-dir "$tmp/build" cmd/mbt2rs-project
 tool="$tmp/build/native/debug/build/cmd/mbt2rs-project/mbt2rs-project.exe"
 mkdir -p "$tmp/probe/rust/src/generated"

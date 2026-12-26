@@ -35,11 +35,11 @@ test "string and array parameters use distinct iteration protocols" {
 
 ///|
 test "project rejects reordered labels and unsafe loop exits with original source" {
-  for source in [
-    "fn named() { call(second=2, first=1) }",
-    "fn stepped() { for i = 0; i < 10; i = i + 1 { continue } }",
-    "fn stopped() { while true { break } nobreak { println(1) } }",
-  ] {
+  for
+    source in [
+      "fn named() { call(second=2, first=1) }", "fn stepped() { for i = 0; i < 10; i = i + 1 { continue } }",
+      "fn stopped() { while true { break } nobreak { println(1) } }",
+    ] {
     let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
     assert_eq(diagnostics.length(), 0, msg=source)
     let rust = @mbt2rs.to_rust_project(items, source)
@@ -54,7 +54,7 @@ test "length of a non-BMP literal counts UTF-16 code units" {
   let (items, errors) = @moonbitlang/parser.parse_string(source)
   assert_eq(errors.length(), 0)
   let rust = @mbt2rs.to_rust_project(items, source)
-  assert_true(rust.contains("encode_utf16().count()"),msg=rust)
+  assert_true(rust.contains("encode_utf16().count()"), msg=rust)
 }
 
 ///|
@@ -63,10 +63,10 @@ test "an imported async signature resolves a labelled default and a caught resul
   let source = "pub async fn run(root : String) -> String { query(root, stale=true) catch { _ => root } }"
   let (items, errors) = @moonbitlang/parser.parse_string(source)
   let (imports, reports) = @moonbitlang/parser.parse_string(api)
-  assert_eq(errors.length()+reports.length(), 0)
+  assert_eq(errors.length() + reports.length(), 0)
   let rust = @mbt2rs.to_rust_project(items, source, interfaces=[imports])
   assert_true(rust.contains("Some(true)).await"), msg=rust)
-  assert_true(rust.contains("Err("),msg=rust)
+  assert_true(rust.contains("Err("), msg=rust)
   assert_false(rust.contains("interface only"))
 }
 
@@ -74,11 +74,11 @@ test "an imported async signature resolves a labelled default and a caught resul
 test "defer on a receiver must also run when the future is dropped" {
   let source = "fn Gate::release(self : Gate) { defer { self.busy = false }; return }"
   let (items, errors) = @moonbitlang/parser.parse_string(source)
-  assert_eq(errors.length(),0)
+  assert_eq(errors.length(), 0)
   let rust = @mbt2rs.to_rust_project(items, source)
-  assert_true(rust.contains("std::ops::Drop"),msg=rust)
-  assert_true(rust.contains("fn release(&mut self)"),msg=rust)
-  assert_true(rust.contains(".busy = false"),msg=rust)
+  assert_true(rust.contains("std::ops::Drop"), msg=rust)
+  assert_true(rust.contains("fn release(&mut self)"), msg=rust)
+  assert_true(rust.contains(".busy = false"), msg=rust)
 }
 
 ///|
@@ -91,47 +91,58 @@ test "project distinguishes one replacement from all and resolves optional puns"
   let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
   assert_eq(diagnostics.length(), 0)
   let rust = @mbt2rs.to_rust_project(items, source)
-  assert_false(rust.contains("compile_error!("),msg=rust)
-  assert_true(rust.contains(".replace(\":\", \" \")"),msg=rust)
-  assert_true(rust.contains(".replacen(\":\", \" \", 1)"),msg=rust)
-  assert_true(rust.contains("Some(all)"),msg=rust)
+  assert_false(rust.contains("compile_error!("), msg=rust)
+  assert_true(rust.contains(".replace(\":\", \" \")"), msg=rust)
+  assert_true(rust.contains(".replacen(\":\", \" \", 1)"), msg=rust)
+  assert_true(rust.contains("Some(all)"), msg=rust)
 }
 
 ///|
 test "project must preserve wraparound, optional defaults and UTF16 even outside parameters" {
-  for (input, evidence) in [
-    ("fn overflow() -> Int { 2147483647 + 1 }", "wrapping_add"),
-    ("fn sum(x : Int, y : Int) -> Int { x + y }","wrapping_add"),
-    ("fn size() -> Int { let thing = \"🌱\"; let again = thing; again.length() }", "encode_utf16()"),
-    ("struct Note { text : String }\nfn size(row : Note) -> Int { row.text.length() }", "encode_utf16()"),
-    ("fn defaulted(arg? : Int = 41) -> Int { arg }\nfn answer() -> Int { defaulted() }","defaulted(None)"),
-  ] {
+  for
+    (input, evidence) in [
+      ("fn overflow() -> Int { 2147483647 + 1 }", "wrapping_add"),
+      ("fn sum(x : Int, y : Int) -> Int { x + y }", "wrapping_add"),
+      (
+        "fn size() -> Int { let thing = \"🌱\"; let again = thing; again.length() }",
+        "encode_utf16()",
+      ),
+      (
+        "struct Note { text : String }\nfn size(row : Note) -> Int { row.text.length() }",
+        "encode_utf16()",
+      ),
+      (
+        "fn defaulted(arg? : Int = 41) -> Int { arg }\nfn answer() -> Int { defaulted() }",
+        "defaulted(None)",
+      ),
+    ] {
     let (items, reports) = @moonbitlang/parser.parse_string(input)
-    assert_eq(reports.length(),0,msg=input)
-    let rust = @mbt2rs.to_rust_project(items,input)
+    assert_eq(reports.length(), 0, msg=input)
+    let rust = @mbt2rs.to_rust_project(items, input)
     if rust.contains("compile_error!(") {
-      assert_true(rust.contains(input.split("\n").last().unwrap().to_owned()),msg=rust)
+      assert_true(
+        rust.contains(input.split("\n").last().unwrap().to_owned()),
+        msg=rust,
+      )
     } else {
-      assert_true(rust.contains(evidence),msg=rust)
+      assert_true(rust.contains(evidence), msg=rust)
     }
   }
 }
 
 ///|
 test "an unknown receiver and a semantic field with no Rust lowering fail closed" {
-  for input in [
-    "fn size(x : Mystery) -> Int { x.length() }",
-    "fn sized(x : String) -> Int { let s = unknown(x); s.length() }",
-    "trait Bad { call(Self) -> Unit raise }",
-    "fn unsafe_exit() { for i = 0; i < 10; i = i + 1 { continue } }",
-    "fn no_break() { while true { break } nobreak { println(1) } }",
-    "fn width() -> Int { call(y=1, x=2) }",
-  ] {
+  for
+    input in [
+      "fn size(x : Mystery) -> Int { x.length() }", "fn sized(x : String) -> Int { let s = unknown(x); s.length() }",
+      "trait Bad { call(Self) -> Unit raise }", "fn unsafe_exit() { for i = 0; i < 10; i = i + 1 { continue } }",
+      "fn no_break() { while true { break } nobreak { println(1) } }", "fn width() -> Int { call(y=1, x=2) }",
+    ] {
     let (items, reports) = @moonbitlang/parser.parse_string(input)
-    assert_eq(reports.length(),0,msg=input)
-    let rust = @mbt2rs.to_rust_project(items,input)
-    assert_true(rust.contains("compile_error!("),msg=rust)
-    assert_true(rust.contains(input),msg=rust)
+    assert_eq(reports.length(), 0, msg=input)
+    let rust = @mbt2rs.to_rust_project(items, input)
+    assert_true(rust.contains("compile_error!("), msg=rust)
+    assert_true(rust.contains(input), msg=rust)
   }
 }
 
@@ -139,20 +150,20 @@ test "an unknown receiver and a semantic field with no Rust lowering fail closed
 test "strict public API requires the original spelling, including defaults" {
   let source = "fn greet(name? : String = \"world\") -> String { name }"
   let (items, errors) = @moonbitlang/parser.parse_string(source)
-  assert_eq(errors.length(),0)
+  assert_eq(errors.length(), 0)
   assert_true(@mbt2rs.to_rust(items).contains("world"))
   let rust = @mbt2rs.to_rust(items, source~)
-  assert_true(rust.contains("world"),msg=rust)
+  assert_true(rust.contains("world"), msg=rust)
 }
 
 ///|
 test "a rejected reordered call preserves both effects in original order" {
   let source = "fn attempt() -> Int { choose(second=effect(1), first=effect(2)) }"
   let (items, errors) = @moonbitlang/parser.parse_string(source)
-  assert_eq(errors.length(),0)
-  let rust = @mbt2rs.to_rust(items,source~)
-  assert_true(rust.contains("compile_error!("),msg=rust)
-  assert_true(rust.contains(source),msg=rust)
+  assert_eq(errors.length(), 0)
+  let rust = @mbt2rs.to_rust(items, source~)
+  assert_true(rust.contains("compile_error!("), msg=rust)
+  assert_true(rust.contains(source), msg=rust)
 }
 
 ///|
@@ -161,62 +172,60 @@ test "even known labels cannot reorder effectful arguments" {
   let caller = "fn choose_it() -> Int { choose(second=effect(1), first=effect(2)) }"
   let (signatures, reports) = @moonbitlang/parser.parse_string(api)
   let (items, diagnostics) = @moonbitlang/parser.parse_string(caller)
-  assert_eq(reports.length()+diagnostics.length(), 0)
-  let rust = @mbt2rs.to_rust_project(items,caller,interfaces=[signatures])
-  assert_true(rust.contains("compile_error!("),msg=rust)
-  assert_true(rust.contains(caller),msg=rust)
-  assert_false(rust.contains("choose(effect(1), effect(2))"),msg=rust)
+  assert_eq(reports.length() + diagnostics.length(), 0)
+  let rust = @mbt2rs.to_rust_project(items, caller, interfaces=[signatures])
+  assert_true(rust.contains("compile_error!("), msg=rust)
+  assert_true(rust.contains(caller), msg=rust)
+  assert_false(rust.contains("choose(effect(1), effect(2))"), msg=rust)
 }
 
 ///|
 test "the public project path must raise a visible diagnostic for omitted fields" {
-  for input in [
-    "fn guarded(v : Int?) -> Int { guard! v is Some(x) else { return 0 }; x }",
-    "fn choose(x : Array[Int]) -> Unit { for element in x; seen = 0 { println(element) } }",
-  ] {
+  for
+    input in [
+      "fn guarded(v : Int?) -> Int { guard! v is Some(x) else { return 0 }; x }",
+      "fn choose(x : Array[Int]) -> Unit { for element in x; seen = 0 { println(element) } }",
+    ] {
     let (items, diagnostics) = @moonbitlang/parser.parse_string(input)
     assert_eq(diagnostics.length(), 0, msg=input)
-    let rust = @mbt2rs.to_rust_project(items,input)
-    assert_true(rust.contains("compile_error!("),msg=rust)
-    assert_true(rust.contains(input),msg=rust)
+    let rust = @mbt2rs.to_rust_project(items, input)
+    assert_true(rust.contains("compile_error!("), msg=rust)
+    assert_true(rust.contains(input), msg=rust)
   }
 }
 
 ///|
 test "an AST-only call emits safe declarations but never invents missing source" {
   let inputs = [
-    "fn id(s : String) -> String { s }",
-    "pub struct Pair { a : Int; b : Int }",
+    "fn id(s : String) -> String { s }", "pub struct Pair { a : Int; b : Int }",
     "fn add(a : Int, b : Int) -> Int { a+b }",
   ]
   for source in inputs {
     let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
     assert_eq(diagnostics.length(), 0)
     let result = @mbt2rs.to_rust(items)
-    assert_false(result.contains("compile_error!("),msg=result)
+    assert_false(result.contains("compile_error!("), msg=result)
     assert_true(result.contains("MoonBit declaration 1"))
-    assert_eq(result,@mbt2rs.to_rust_project(items,source))
+    assert_eq(result, @mbt2rs.to_rust_project(items, source))
   }
 }
 
 ///|
 test "anonymous effects and variant tags cannot disappear" {
-  for source in [
-    "fn make() { let callback = async fn() -> Int { 1 }; () }",
-    "fn make() { let callback = fn() nocancel { () }; () }",
-    "fn make() { let callback = fn() -> Int raise { 1 }; () }",
-    "fn make() { let callback = fn(x? : Int = 41) -> Int { x }; () }",
-    "enum Kind { A = 5; B = 9 }",
-    "fn answer() -> Int { let mut result = 0; for i = 1, j = 2; i < 3; i = j, j = i + 1 { result += i * 10 + j; if result > 100 { break } }; result }",
-  ] {
+  for
+    source in [
+      "fn make() { let callback = async fn() -> Int { 1 }; () }", "fn make() { let callback = fn() nocancel { () }; () }",
+      "fn make() { let callback = fn() -> Int raise { 1 }; () }", "fn make() { let callback = fn(x? : Int = 41) -> Int { x }; () }",
+      "enum Kind { A = 5; B = 9 }", "fn answer() -> Int { let mut result = 0; for i = 1, j = 2; i < 3; i = j, j = i + 1 { result += i * 10 + j; if result > 100 { break } }; result }",
+    ] {
     let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
-    assert_eq(diagnostics.length(),0,msg=source)
-    let result = @mbt2rs.to_rust_project(items,source)
-    assert_true(result.contains("compile_error!("),msg=result)
-    assert_true(result.contains(source),msg=result)
+    assert_eq(diagnostics.length(), 0, msg=source)
+    let result = @mbt2rs.to_rust_project(items, source)
+    assert_true(result.contains("compile_error!("), msg=result)
+    assert_true(result.contains(source), msg=result)
     let bare = @mbt2rs.to_rust(items)
-    assert_true(bare.contains("compile_error!("),msg=bare)
-    assert_true(bare.contains("source unavailable"),msg=bare)
+    assert_true(bare.contains("compile_error!("), msg=bare)
+    assert_true(bare.contains("source unavailable"), msg=bare)
   }
 }
 
@@ -225,8 +234,77 @@ test "an explicitly typed unit error is not boxed" {
   let source = "suberror Failure { Failed }\nfn attempt() -> Int raise Failure { raise Failed }\nfn answer() -> Int { try attempt() catch { _ => 41 } }"
   let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
   assert_eq(diagnostics.length(), 0)
-  for rust in [@mbt2rs.to_rust(items), @mbt2rs.to_rust_project(items,source)] {
-    assert_true(rust.contains("return Err(Failure::Failed)"),msg=rust)
-    assert_false(rust.contains("Box::new(Failure::Failed)"),msg=rust)
+  for rust in [@mbt2rs.to_rust(items), @mbt2rs.to_rust_project(items, source)] {
+    assert_true(rust.contains("return Err(Failure::Failed)"), msg=rust)
+    assert_false(rust.contains("Box::new(Failure::Failed)"), msg=rust)
+  }
+}
+
+///|
+test "an erased error never binds a constructor name as an irrefutable pattern" {
+  let source = "suberror Failure { First; Second }\nfn attempt() -> Int raise { raise Second }\nfn answer() -> Int { try attempt() catch { First => 1; Second => 2; _ => 3 } }"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  for output in [@mbt2rs.to_rust(items), @mbt2rs.to_rust_project(items, source)] {
+    assert_true(output.contains("compile_error!("), msg=output)
+    assert_false(output.contains("First => 1,"), msg=output)
+  }
+  assert_true(
+    @mbt2rs.to_rust_project(items, source).contains(
+      "fn answer() -> Int { try attempt() catch { First => 1; Second => 2; _ => 3 } }",
+    ),
+  )
+}
+
+///|
+test "raise an unsupported diagnostic when a record field attribute has no Rust equivalent" {
+  let source = "struct Point {\n#deprecated\nx : Int\n}"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  assert_true(@mbt2rs.to_rust(items).contains("compile_error!("))
+  assert_true(@mbt2rs.to_rust_project(items, source).contains(source))
+}
+
+///|
+test "break with a value cannot be emitted in a Rust while loop" {
+  let source = "fn answer() -> Int { for ;; { break 42 } }"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  assert_true(@mbt2rs.to_rust(items).contains("compile_error!("))
+  assert_true(@mbt2rs.to_rust_project(items, source).contains(source))
+}
+
+///|
+test "arithmetic on local and unsigned operands must wrap or reject explicitly" {
+  for
+    input in [
+      "fn answer() -> Int { let x = 2147483647; let y = 1; x + y }", "fn answer() -> UInt { 4294967295U + 1U }",
+    ] {
+    let (items, reports) = @moonbitlang/parser.parse_string(input)
+    assert_eq(reports.length(), 0)
+    for
+      result in [@mbt2rs.to_rust(items), @mbt2rs.to_rust_project(items, input)] {
+      assert_true(
+        result.contains("wrapping_add") || result.contains("compile_error!("),
+        msg=result,
+      )
+    }
+  }
+}
+
+///|
+test "nested payload mutability and generic constraints cannot disappear" {
+  for
+    input in [
+      "enum Item { Value(mut Int) }", "fn[T : Show] identity(input : T) -> T { input }",
+    ] {
+    let (items, reports) = @moonbitlang/parser.parse_string(input)
+    assert_eq(reports.length(), 0, msg=input)
+    let result = @mbt2rs.to_rust_project(items, input)
+    assert_true(
+      result.contains("compile_error!(") && result.contains(input),
+      msg=result,
+    )
+    assert_true(@mbt2rs.to_rust(items).contains("compile_error!("), msg=input)
   }
 }
