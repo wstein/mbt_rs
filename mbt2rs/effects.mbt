@@ -87,7 +87,14 @@ fn ProjectEffects::call(
     }
   }
   let call = @syntax.Expr::Apply(func~, args=@list.List(values[:]), loc~)
-  guard decl.is_async is Some(_) else { return call }
+  guard decl.is_async is Some(_) else {
+    // Only the immediate input of a handled Result has an installed error
+    // edge. Reject a nested or discarded call until that edge is available.
+    if !caught && !(decl.error_type is (NoErrorType | Noraise(..))) {
+      self.rejected = true
+    }
+    return call
+  }
   let result = rust_method(call, "$await", [])
   if caught || decl.error_type is Noraise(..) {
     result
@@ -107,7 +114,11 @@ fn ProjectEffects::caught(
     Apply(func=Ident(id={ name: Ident(name~), .. }, ..), loc~, ..) if self.declarations.get(
         name,
       )
-      is Some({ is_async: Some(_), .. }) => {
+      is Some(decl) &&
+      (
+        decl.is_async is Some(_) ||
+        !(decl.error_type is (NoErrorType | Noraise(..)))
+      ) => {
       let result = @syntax.Expr::Ident(
         id={ name: Ident(name="__mbt_value"), loc, },
         loc~,
@@ -141,6 +152,7 @@ impl @syntax.MapVisitor for ProjectEffects with fn visit_Expr(self, expr) {
       is Some(decl) &&
       (
         decl.is_async is Some(_) ||
+        !(decl.error_type is (NoErrorType | Noraise(..))) ||
         (
           decl.decl_params is Some(ps) &&
           ps

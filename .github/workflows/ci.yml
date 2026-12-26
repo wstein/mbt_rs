@@ -34,6 +34,8 @@ jobs:
         run: just fmt-check
       - name: Interface check
         run: just info-check
+      - name: Check parser payload coverage and schema mutations
+        run: just schema
       - name: Type check
         run: just check
       - name: MoonBit tests (mbt2rs + roundtrip)

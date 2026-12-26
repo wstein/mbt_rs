@@ -514,3 +514,98 @@ test "typed map fields prevent a receiver copy even if the use site omits Map" {
     msg=result,
   )
 }
+
+///|
+test "an unused synchronous error cannot be dropped by a statement or catch" {
+  let prefix = "suberror Failure { Failed }\nfn probe(x : Int) -> Int raise Failure { if x > 1 { raise Failed }; x }\n"
+  for
+    body in [
+      "probe(x); 1", "ignore(probe(x)); 1", "let _ = probe(x); 1", "let r = { probe(x); probe(1) } catch { _ => 7 }; r",
+    ] {
+    let source = prefix +
+      "fn use(x : Int) -> Int raise Failure { " +
+      body +
+      " }"
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+    assert_eq(diagnostics.length(), 0, msg=source)
+    let target = @mbt2rs.to_rust_project(items, source)
+    assert_true(
+      target.contains("compile_error!(") && target.contains(body),
+      msg=target,
+    )
+  }
+}
+
+///|
+test "an index result cannot escape through a variable, branch, match or sequence" {
+  for
+    body in [
+      "let mut alias : Array[Int] = []; alias = data[0]; alias[0] = 7", "let mut alias = if active { data[0] } else { data[1] }; alias[0] = 7",
+      "(if active { data[0] } else { data[1] })[0] = 7", "let tmp = match active { true => data[0]; false => data[1] }; tmp.push(7)",
+      "let tmp = { ignore(active); data[0] }; tmp.push(7)",
+    ] {
+    let source = "fn example(data : Array[Array[Int]], active : Bool) -> Unit { " +
+      body +
+      " }"
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+    assert_eq(diagnostics.length(), 0, msg=source)
+    let result = @mbt2rs.to_rust_project(items, source)
+    assert_true(
+      result.contains("compile_error!(") && result.contains(source),
+      msg=result,
+    )
+  }
+}
+
+///|
+test "numeric and split mappings require semantic evidence" {
+  for
+    source in [
+      "fn rem(a : Int, b : Int) -> Int { a % b }", "fn magnitude(a : Int) -> Int { a.abs() }",
+      "fn float(d : Double) -> String { d.to_string() }", "fn parts(s : String) -> Array[String] { s.split(\"\").collect() }",
+      "fn split(text : String, sep : String) -> Int { text.split(sep).count() }",
+    ] {
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+    assert_eq(diagnostics.length(), 0, msg=source)
+    let result = @mbt2rs.to_rust_project(items, source)
+    assert_true(
+      result.contains("compile_error!(") && result.contains(source),
+      msg=result,
+    )
+  }
+}
+
+///|
+test "unicode escapes and literal braces have independent target grammars" {
+  let source = "fn text(s : String) -> String { \"\\u{41}{{\\{s}}}\" }"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let result = @mbt2rs.to_rust_project(items, source)
+  assert_true(result.contains("\\u{41}{{{{{}}}}}"), msg=result)
+}
+
+///|
+test "an owned map iteration proves the integer formatting receiver lexically" {
+  let input = "fn text() -> String { let m : Map[String,Int] = Map([]); m[\"a\"] = 4; let out = StringBuilder(); for k,v in m { out.write_string(k); out.write_string(v.to_string()) }; out.to_string() }"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(input)
+  assert_eq(diagnostics.length(), 0)
+  let result = @mbt2rs.to_rust_project(items, input)
+  assert_true(
+    result.contains("for (k, v) in m") &&
+    result.contains("v.to_string()") &&
+    !result.contains("compile_error!("),
+    msg=result,
+  )
+}
+
+///|
+test "split on a known non-empty pattern survives an optional string extraction" {
+  let s = "fn parts(text : String) -> String { let rest = text.strip_prefix(\"x\"); if rest is Some(suffix) { suffix.split(\"/\").next().unwrap_or(\"\"[:]).to_owned() } else { \"\" } }"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(s)
+  assert_eq(diagnostics.length(), 0)
+  let result = @mbt2rs.to_rust_project(items, s)
+  assert_true(
+    result.contains(".split(\"/\")") && !result.contains("compile_error!("),
+    msg=result,
+  )
+}

@@ -50,6 +50,8 @@ test "CI scheduling comparison" {
   for document in docs {
     runs.finish(document, 510L)
     println("OBS " + runs.why + "|" + runs.branch + "|" + runs.head + "|" + (runs.read_at > 0.0).to_string() + "|" + runs.due.to_string())
+    let count = runs.commits.unwrap_or([]).length()
+    println("LEAF " + runs.why + "|" + runs.branch + "|" + runs.head + "|" + (runs.read_at > 0.0).to_string() + "|" + count.to_string())
   }
 }
 MBT
@@ -60,6 +62,57 @@ MBT
 grep '^OBS ' "$tmp/log" > "$tmp/moon"
 test "$(wc -l < "$tmp/moon")" = 17
 cat "$(dirname "$0")/json-support.rs" > "$tmp/compare.rs"
+surface=$(python3 "$(dirname "$0")/check-viewer-surface.py" ci "$viewer/ci.mbt" "$generated/ci.rs" "$tmp/leaves.rs")
+if [ "$surface" = owned ]; then
+    # The unmodified finish method writes these scalar fields. Record the
+    # boundary call to the rejected settle method without simulating its
+    # scheduling behaviour. No MoonBit method is implemented here.
+    cat >> "$tmp/compare.rs" <<'RS'
+use Json::{Fields as Object, Null};
+#[derive(Default)]
+struct CiRuns {
+    why: String, branch: String, head: String, read_at: f64,
+    again: Option<i64>, commits: Option<Vec<Json>>, calls: Vec<i64>,
+}
+impl CiRuns {
+    fn settle(&mut self, time: i64) { self.calls.push(time); }
+}
+RS
+    cat "$tmp/leaves.rs" >> "$tmp/compare.rs"
+    cat >> "$tmp/compare.rs" <<'RS'
+fn main() {
+    let mut runs = CiRuns { branch: "main".into(), head:"b".into(), ..Default::default() };
+    for document in [
+        Json::Fields(BTreeMap::from([("command".into(), Json::string("ci")), ("read".into(), Json::boolean(false)), ("error".into(), Json::string("bad🌊"))])),
+        Json::Fields(BTreeMap::from([("command".into(), Json::string("ci")), ("read".into(), Json::boolean(true)), ("branch".into(), Json::string("topic")), ("commits".into(), Json::array([]))])),
+        Json::Fields(BTreeMap::from([("command".into(), Json::string("ci")), ("read".into(), Json::boolean(true)), ("branch".into(), Json::string("")), ("commits".into(), Json::array([])), ("error".into(), Null)])),
+        Json::Fields(BTreeMap::from([("command".into(), Json::string("other")), ("read".into(), Json::boolean(true)), ("branch".into(), Json::string("ignored")), ("commits".into(), Json::array([]))])),
+    ] {
+        runs.finish(document,510);
+        println!("LEAF {}|{}|{}|{}|{}", runs.why, runs.branch, runs.head, runs.read_at > 0.0, runs.commits.as_ref().map_or(0, Vec::len));
+    }
+    assert_eq!(runs.calls, [510, 510]);
+}
+RS
+    grep '^LEAF ' "$tmp/log" > "$tmp/reference"
+    test "$(wc -l < "$tmp/reference")" -eq 4
+    rustc --edition 2024 "$tmp/compare.rs" -o "$tmp/finish"
+    "$tmp/finish" > "$tmp/result"
+    diff -u "$tmp/reference" "$tmp/result"
+    sed 's/self.branch = branch;/self.branch = "wrong".into();/' "$tmp/compare.rs" > "$tmp/bad.rs"
+    if cmp -s "$tmp/compare.rs" "$tmp/bad.rs"; then
+        echo 'branch mutation did not match generated code' >&2
+        exit 1
+    fi
+    rustc --edition 2024 "$tmp/bad.rs" -o "$tmp/bad"
+    "$tmp/bad" > "$tmp/aberrant"
+    if cmp -s "$tmp/reference" "$tmp/aberrant"; then
+        echo 'changed branch escaped the finish comparison' >&2
+        exit 1
+    fi
+    echo 'ci: 1 declaration (finish), 4 observations and branch mutation. Full 17 timings and 4 answers require the shared seen map (6 exact rejections).'
+    exit 0
+fi
 sed -n '1,/^\/\/ MoonBit declaration 7,/p' "$generated/ci.rs" >> "$tmp/compare.rs"
 cat >> "$tmp/compare.rs" <<'RS'
 use Json::{Fields as Object, Null};

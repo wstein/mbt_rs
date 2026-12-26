@@ -130,6 +130,7 @@ rustc --edition 2024 typed.rs -o typed
 ./typed
 cat > answer.mbt <<'MBT'
 fn anchor(s : String) -> String { "{{\{s}}}" }
+fn escaped(s : String) -> String { "\u{41}\{s}" }
 fn exact() -> String {
   #|a\nb
 }
@@ -163,6 +164,7 @@ cat > order.rs <<'RS'
 include!("rust/src/generated/answer.rs");
 fn main() {
     assert_eq!(anchor("x".into()), "{{x}}");
+    assert_eq!(escaped("x".into()), "Ax");
     assert_eq!(exact(), "a\\nb");
     assert_eq!(trimmed(" \t\u{a0}value\u{a0}\r\n".into()), "\u{a0}value\u{a0}");
     assert_eq!(interpolated("x".into()), "{{x}}");

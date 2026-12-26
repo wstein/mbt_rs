@@ -804,10 +804,7 @@ fn rust_print_expr(
       let args : Array[RustWriter] = []
       for e in elems {
         match e {
-          Literal(repr~, ..) =>
-            buf.write_string(
-              repr.replace_all(old="{", new="{{").replace_all(old="}", new="}}"),
-            )
+          Literal(repr~, ..) => buf.write_string(format_literal(repr))
           Expr(expr~, ..) => {
             buf.write_string("{}")
             let arg_buf = RustWriter::new()
@@ -1038,4 +1035,29 @@ fn rust_print_condition(buf : RustWriter, expr : @syntax.Expr) -> Unit {
     }
     _ => rust_print_expr(buf, expr)
   }
+}
+
+///|
+/// The Rust lexer consumes a Unicode escape before format! parses its
+/// braces. A double backslash ends the escape and leaves a literal u.
+fn format_literal(spelling : String) -> String {
+  let buf = StringBuilder()
+  let mut escaped = false
+  let mut unicode = false
+  for ch in spelling {
+    if escaped {
+      unicode = ch == 'u'
+      escaped = false
+    } else if unicode {
+      if ch == '}' {
+        unicode = false
+      }
+    } else if ch == '\\' {
+      escaped = true
+    } else if ch == '{' || ch == '}' {
+      buf.write_char(ch)
+    }
+    buf.write_char(ch)
+  }
+  buf.to_string()
 }

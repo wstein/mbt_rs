@@ -23,12 +23,55 @@ test "model JSON comparison" {
   println("OBS " + aliases.object_oid(aliases.object_id("xyz")).unwrap())
   println("OBS " + aliases.changes_build_count().to_string())
   println("OBS " + (aliases.commit_oid("unknown") is None).to_string())
+  println("LEAF " + records[0].oid + "|" + records[0].parents.join(",") + "|" + records[0].author + "|" + records[0].title)
+  let invalid = try { ignore(parse_log("short")); false } catch { _ => true }
+  println("LEAF " + invalid.to_string())
+  println("LEAF " + clean_text("prefix\u{202e}value\t"))
+  println("LEAF " + viewer_date("2025-01-01T10:20:30Z"))
+  println("LEAF " + viewer_date("2026-03-05T05:33:21+02:30"))
+  println("LEAF " + aliases.changes_build_count().to_string())
 }
 MBT
 (
     cd "$tmp/original"
     moon test --target native --filter 'model JSON comparison' .
 ) > "$tmp/moon"
+surface=$(python3 "$(dirname "$0")/check-viewer-surface.py" model "$viewer/model.mbt" "$output" "$tmp/leaves.rs")
+if [ "$surface" = owned ]; then
+    # The only operation on Aliases in this surface is a scalar read.
+    # This host record exposes that field only; it has no aliasing code.
+    cat >> "$tmp/leaves.rs" <<'RS'
+struct Aliases { changes_builds: i32 }
+fn main() {
+    let records = parse_log("abcdef1234\0older:abc123456 def123456\0tree123456\02025-01-01T10:20:30Z\0Ada\0title\0".into()).unwrap();
+    let item = &records[0];
+    println!("LEAF {}|{}|{}|{}", item.oid, item.parents.join(","), item.author, item.title);
+    println!("LEAF {}", parse_log("short".into()).is_err());
+    println!("LEAF {}", clean_text("prefix\u{202e}value\t".into()));
+    println!("LEAF {}", viewer_date("2025-01-01T10:20:30Z".into()));
+    println!("LEAF {}", viewer_date("2026-03-05T05:33:21+02:30".into()));
+    println!("LEAF {}", Aliases { changes_builds: 0 }.changes_build_count());
+}
+RS
+    grep '^LEAF ' "$tmp/moon" > "$tmp/reference"
+    test "$(wc -l < "$tmp/reference")" -eq 6
+    rustc --edition 2024 "$tmp/leaves.rs" -o "$tmp/leaves"
+    "$tmp/leaves" > "$tmp/observed"
+    diff -u "$tmp/reference" "$tmp/observed"
+    sed 's/i32::wrapping_add(i, 4)/i32::wrapping_add(i, 5)/' "$tmp/leaves.rs" > "$tmp/bad.rs"
+    if cmp -s "$tmp/leaves.rs" "$tmp/bad.rs"; then
+        echo 'author mutation did not match generated code' >&2
+        exit 1
+    fi
+    rustc --edition 2024 "$tmp/bad.rs" -o "$tmp/bad"
+    "$tmp/bad" > "$tmp/actual"
+    if cmp -s "$tmp/reference" "$tmp/actual"; then
+        echo 'unchanged result after replacing the author with the title' >&2
+        exit 1
+    fi
+    echo 'model: 6 declarations, 6 observations, author mutation. Full 7 alias/JSON comparisons require shared maps (10 exact rejections).'
+    exit 0
+fi
 sed -n '/^priv struct CardFacts {/,/^}/p' "$viewer/cards.mbt" > "$tmp/deps.mbt"
 sed -n '/^priv struct CurrentChangeHistory {/,/^}/p; /^priv struct Changes {/,/^}/p' "$viewer/changes.mbt" >> "$tmp/deps.mbt"
 sed -n '/^pub struct Shorts {/,/^}/p' "$viewer/shorts.mbt" >> "$tmp/deps.mbt"

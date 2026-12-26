@@ -21,6 +21,62 @@ priv struct ProjectLowering {
 impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
   // Rust compares strings lexicographically. Only order operands when
   // both lower to a known numeric width or a character comparison.
+  match expr {
+    Assign(expr=value, loc~, ..) if self.copied_receiver(value) =>
+      return Hole(kind=Incomplete, loc~)
+    DotApply(method_name={ name: "abs", .. }, loc~, ..) =>
+      return Hole(kind=Incomplete, loc~)
+    DotApply(self=receiver, method_name={ name: "to_string", .. }, loc~, ..) if !self.is_text(
+        receiver,
+      ) &&
+      self.integer_width(receiver) is None &&
+      !(receiver is Ident(id={ name: Ident(name~), .. }, ..) &&
+      self.records.get(name) is Some("StringBuilder" | "Char")) &&
+      !(receiver is Constant(c=Bool(_) | Char(_), ..)) =>
+      return Hole(kind=Incomplete, loc~)
+    DotApply(self=receiver, method_name={ name: "split", .. }, args~, loc~, ..) if !self.is_text(
+        receiver,
+      ) ||
+      !(args
+      is More(
+        { kind: Positional, value: Constant(c=String(separator), ..), },
+        tail=Empty,
+      ) &&
+      separator != "") => return Hole(kind=Incomplete, loc~)
+    _ => ()
+  }
+  if expr
+    is DotApply(
+      self=DotApply(self=text, method_name={ name: "iter", .. }, args=Empty, ..),
+      method_name={ name: "all" | "any" | "filter" | "map", .. },
+      args=More(
+        {
+          kind: Positional,
+          value: Function(
+            func={
+              parameters: More(Positional(binder~, ty=None), tail=Empty),
+              ..
+            },
+            ..
+          ),
+        },
+        tail=Empty,
+      ),
+      ..
+    ) &&
+    self.is_text(text) {
+    let old = self.records.get(binder.name)
+    self.records[binder.name] = "Char"
+    let output = @syntax.MapVisitor::visit_Expr(
+      @syntax.MapVisitor::base(self),
+      expr,
+    )
+    match old {
+      None => self.records.remove(binder.name)
+      Some(ty) => self.records[binder.name] = ty
+    }
+    return output
+  }
   if expr
     is Infix(
       op={ name: Ident(name="<" | ">" | "<=" | ">="), .. },
@@ -176,6 +232,16 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
     return If(cond=check, ifso=arm, ifnot=otherwise, loc~)
   }
   if expr is If(cond=Is(expr=value, pat~, loc=cond_loc), ifso~, ifnot~, loc~) &&
+    self.text_option(value) &&
+    search_binder(pat) is Some(name) {
+    let input = @syntax.MapVisitor::visit_Expr(self, value)
+    self.strings.push(name)
+    let yes = @syntax.MapVisitor::visit_Expr(self, ifso)
+    ignore(self.strings.pop())
+    let no = ifnot.map(fn(other) { @syntax.MapVisitor::visit_Expr(self, other) })
+    return If(cond=Is(expr=input, pat~, loc=cond_loc), ifso=yes, ifnot=no, loc~)
+  }
+  if expr is If(cond=Is(expr=value, pat~, loc=cond_loc), ifso~, ifnot~, loc~) &&
     self.is_string_search(value) &&
     search_binder(pat) is Some(name) {
     let input = @syntax.MapVisitor::visit_Expr(self, value)
@@ -308,7 +374,23 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       Some(
         (
           binder.name,
-          if self.copied_receiver(value) {
+          if self.text_option(value) {
+            Some("$text_option")
+          } else if value
+            is Apply(
+              func=Constr(
+                constr={
+                  name: { name: "StringBuilder", .. },
+                  extra_info: NoExtraInfo,
+                  ..
+                },
+                ..
+              ),
+              args=Empty,
+              ..
+            ) {
+            Some("StringBuilder")
+          } else if self.copied_receiver(value) {
             Some("$indexed")
           } else {
             self.integer_width(value)
@@ -325,6 +407,20 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
     None
   }
   let loop_types = []
+  // The local-map proof only licenses String/Int entries. Restore both
+  // facts at the end of the scope so they cannot type a later formatting call.
+  if expr
+    is ForEach(
+      expr=Ident(id={ name: Ident(name~), .. }, ..),
+      patterns=More(Var(key), tail=More(Var(value), tail=Empty)),
+      ..
+    ) &&
+    self.maps.contains(name) {
+    loop_types.push((key.name, self.records.get(key.name), Some("String")))
+    loop_types.push((value.name, self.records.get(value.name), Some("Int")))
+    self.records[key.name] = "String"
+    self.records[value.name] = "Int"
+  }
   if expr is For(binders~, ..) {
     for pair in binders {
       let (binder, initial) = pair
@@ -1171,7 +1267,10 @@ impl @syntax.IterVisitor for ProjectAudit with fn visit_Expr(self, expr) {
     // remaining slice has no proven Rust index width or ownership policy.
     ArrayGetSlice(..) => self.reject = true
     Hole(..) => self.reject = true
-    Infix(op={ name: Ident(name="/" | "<<" | ">>"), .. }, ..) =>
+    Infix(op={ name: Ident(name="%"), .. }, rhs=Constant(c=Int(digits), ..), ..) if !digits.is_empty() &&
+      digits.iter().all(fn(c) { c >= '0' && c <= '9' }) &&
+      digits.iter().any(fn(c) { c != '0' }) => ()
+    Infix(op={ name: Ident(name="/" | "%" | "<<" | ">>"), .. }, ..) =>
       self.reject = true
     Assign(augmented_by=Some(_), ..) | Mutate(augmented_by=Some(_), ..) =>
       self.reject = true
@@ -1550,11 +1649,38 @@ fn ProjectLowering::copied_receiver(
   e : @syntax.Expr,
 ) -> Bool {
   match e {
+    If(ifso~, ifnot~, ..) =>
+      self.copied_receiver(ifso) ||
+      (ifnot is Some(other) && self.copied_receiver(other))
+    Match(cases~, ..) =>
+      cases.iter().any(fn(arm) { self.copied_receiver(arm.body) })
+    Sequence(last_expr~, ..) => self.copied_receiver(last_expr)
+    Let(body~, ..) | LetMut(body~, ..) | Guard(body~, ..) =>
+      self.copied_receiver(body)
     ArrayGet(array~, ..) => !self.is_text(e) && !self.is_text(array)
     Group(expr~, ..) | Constraint(expr~, ..) | Field(record=expr, ..) =>
       self.copied_receiver(expr)
     Ident(id={ name: Ident(name~), .. }, ..) =>
       self.records.get(name) == Some("$indexed")
+    _ => false
+  }
+}
+
+///|
+fn ProjectLowering::text_option(
+  self : ProjectLowering,
+  e : @syntax.Expr,
+) -> Bool {
+  match e {
+    DotApply(
+      self=receiver,
+      method_name={ name: "strip_prefix" | "strip_suffix", .. },
+      ..
+    ) => self.is_text(receiver)
+    If(ifso~, ifnot=Some(other), ..) =>
+      self.text_option(ifso) && self.text_option(other)
+    Ident(id={ name: Ident(name~), .. }, ..) =>
+      self.records.get(name) == Some("$text_option")
     _ => false
   }
 }
