@@ -675,7 +675,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       ..
     ) if args.is_empty() &&
       (
-        input is Constant(c=String(_), ..) ||
+        self.is_text(input) ||
         (
           input
           is DotApply(
@@ -1073,6 +1073,9 @@ impl @syntax.IterVisitor for ProjectAudit with fn visit_Expr(self, expr) {
   let before_continue = self.continues
   @syntax.IterVisitor::visit_Expr(@syntax.IterVisitor::base(self), expr)
   match expr {
+    // String slices were replaced by UTF-16 helpers during lowering. A
+    // remaining slice has no proven Rust index width or ownership policy.
+    ArrayGetSlice(..) => self.reject = true
     Infix(op={ name: Ident(name="+" | "-" | "*"), .. }, ..) =>
       self.reject = true
     Break(label~, ..) => {
@@ -1174,6 +1177,39 @@ fn ProjectLowering::integer_width(
           self.integer_width(arm.body) == Some("i32")
         }
       }) => Some("i32")
+    DotApply(self=receiver, method_name={ name: "length", .. }, args=Empty, ..) if self.is_text(
+        receiver,
+      ) => Some("i32")
+    Group(expr~, ..) => self.integer_width(expr)
+    Infix(op={ name: Ident(name="+" | "-" | "*"), .. }, lhs~, rhs~, ..) => {
+      let left = self.integer_width(lhs)
+      if left == self.integer_width(rhs) {
+        left
+      } else {
+        None
+      }
+    }
+    If(ifso~, ifnot=Some(other), ..) => {
+      let a = self.integer_width(ifso)
+      if a == self.integer_width(other) {
+        a
+      } else {
+        None
+      }
+    }
+    DotApply(
+      self=receiver,
+      method_name={ name: "min" | "max", .. },
+      args=More(a, tail=Empty),
+      ..
+    ) => {
+      let width = self.integer_width(receiver)
+      if width == self.integer_width(a.value) {
+        width
+      } else {
+        None
+      }
+    }
     Constant(c=Int(_), ..) => Some("i32")
     Constant(c=UInt(_), ..) => Some("u32")
     Constant(c=Int64(_), ..) => Some("i64")
@@ -1250,4 +1286,19 @@ fn ProjectLowering::with_index(
     Some(ty) => self.records[name] = ty
   }
   result
+}
+
+///|
+fn ProjectLowering::is_text(self : ProjectLowering, e : @syntax.Expr) -> Bool {
+  match e {
+    Constant(c=String(_), ..) => true
+    Ident(id={ name: Ident(name~), .. }, ..) => self.strings.contains(name)
+    DotApply(
+      self=receiver,
+      method_name={ name: "trim_start" | "trim_end" | "trim" | "to_owned", .. },
+      args=Empty,
+      ..
+    ) => self.is_text(receiver)
+    _ => false
+  }
 }

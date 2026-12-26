@@ -330,3 +330,34 @@ test "a string search binds a UTF16 index only inside its successful arm" {
     msg=result,
   )
 }
+
+///|
+test "signed trimming offsets survive conditional joins and reject unknown sizes" {
+  let input = "fn indent(text : String, active : Bool) -> Int { let n = text.length() - text.trim_start().length(); let width = if active { n } else { 0 }; width + 1 }"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(input)
+  assert_eq(diagnostics.length(), 0)
+  let result = @mbt2rs.to_rust_project(items, input)
+  assert_true(
+    result.contains("i32::wrapping_add(width, 1)") &&
+    result.contains("i32::wrapping_sub"),
+    msg=result,
+  )
+  let unknown = "fn mystery(s : Custom) -> Int { s.trim_start().length() - 1 }"
+  let (other, errors) = @moonbitlang/parser.parse_string(unknown)
+  assert_eq(errors.length(), 0)
+  assert_true(
+    @mbt2rs.to_rust_project(other, unknown).contains("compile_error!("),
+  )
+}
+
+///|
+test "an unproven vector slice cannot be used to index with a signed count" {
+  let input = "fn items(data : Array[String], n : Int) -> Unit { for cell in data[:n] { println(cell) } }"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(input)
+  assert_eq(diagnostics.length(), 0)
+  let result = @mbt2rs.to_rust_project(items, input)
+  assert_true(
+    result.contains("compile_error!(") && result.contains(input),
+    msg=result,
+  )
+}
