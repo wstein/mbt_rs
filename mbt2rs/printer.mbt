@@ -1038,8 +1038,10 @@ fn publish_project(
         }
         let original = doc.span(decl.start, decl.stop)
         if draft {
-          let raw_item = preview.is_empty() || context.reason.val != ""
-          let issues = draft_sites(item, context, effects, raw_item)
+          let needs_sketch = preview.is_empty() || context.reason.val != ""
+          let (issues, checked_item) = draft_analysis(
+            item, context, effects, needs_sketch,
+          )
           if !issues.is_empty() {
             out.write_string(
               "// Unproven sites in MoonBit declaration \{index}:\n",
@@ -1057,12 +1059,12 @@ fn publish_project(
             out.write_string(line.to_owned())
             out.write_char('\n')
           }
-          // Some gates reject before lowering. Use the syntax printer for
-          // those items and keep partial lowering only when it has a body.
-          let sketch = if raw_item {
-            let raw = RustWriter::new()
-            rust_print_impl(raw, item)
-            raw.to_string()
+          // Even when an early gate failed, the diagnostic visitor retains
+          // the refused parents and still rewrites their verified children.
+          let sketch = if needs_sketch {
+            let partial = RustWriter::new()
+            rust_print_impl(partial, checked_item, project=true)
+            partial.to_string()
           } else {
             preview
           }
@@ -1147,17 +1149,17 @@ fn DraftSites::add(
 }
 
 ///|
-fn draft_sites(
+fn draft_analysis(
   item : @syntax.Impl,
   context : ProjectContext,
   effects : ProjectEffects,
-  raw_item : Bool,
-) -> Array[((Int32, Int32), String)] {
+  needs_sketch : Bool,
+) -> (Array[((Int32, Int32), String)], @syntax.Impl) {
   let sites = DraftSites::{ issues: Map([]), }
   ignore(audited_source(item, sites=Some(sites)))
-  // A syntax-only sketch bypasses otherwise safe rewrites such as String
-  // length and wrapping addition. Check that very tree as well.
-  if raw_item {
+  // A refusal can leave part of the source tree unchanged. Retain the
+  // source checks and inspect the actual sketch after recovery as well.
+  if needs_sketch {
     ignore(project_rejection(item, sites=Some(sites)))
   }
   let analysis = {
@@ -1175,11 +1177,16 @@ fn draft_sites(
   ignore(project_rejection(result, sites=Some(sites)))
   let issues = sites.issues.keys().collect()
   issues.sort_by(fn(a, b) { a.compare(b) })
-  issues
+  (issues, result)
 }
 
 ///|
 fn expr_position(expr : @syntax.Expr) -> (Int32, Int32) {
-  let start = expr.loc().start
+  // Chained calls share their receiver's starting offset. The method name
+  // distinguishes all occurrences, including two trim()s on the same line.
+  let start = match expr {
+    DotApply(method_name~, ..) => method_name.loc.start
+    _ => expr.loc().start
+  }
   (start.lnum, start.cnum)
 }

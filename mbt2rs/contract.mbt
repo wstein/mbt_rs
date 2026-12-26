@@ -11,6 +11,24 @@ priv struct SourceAudit {
 
 ///|
 impl @syntax.IterVisitor for SourceAudit with fn visit_Expr(self, expr) {
+  // Record each spelling before the checked rewrite renames the method.
+  // Recovery can retain unverified receivers as well as approved text calls.
+  if self.sites is Some(sites) &&
+    expr
+    is DotApply(
+      method_name={ name: "trim" | "trim_start" | "trim_end" as name, .. },
+      args~,
+      ..
+    ) {
+    sites.add(
+      expr_position(expr),
+      if args.is_empty() {
+        "\{name}: check the MoonBit character set; plain Rust whitespace also includes U+0085"
+      } else {
+        "\{name}: check the explicit MoonBit character set against the receiver type"
+      },
+    )
+  }
   let supported = match expr {
     Apply(func=_, args=_, loc=_) => true
     Infix(op=_, lhs=_, rhs=_, loc=_) => true

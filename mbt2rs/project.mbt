@@ -1007,11 +1007,13 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       self.unsupported(
         Hole(kind=Incomplete, loc~),
         "Map field may escape its local owner",
+        mapped~,
       )
     ArraySet(array=Field(..), loc~, ..) =>
       self.unsupported(
         Hole(kind=Incomplete, loc~),
         "indexed write through a field may lose shared state",
+        mapped~,
       )
     Field(
       record=Ident(id={ name: Ident(name~), .. }, ..) as receiver,
@@ -2363,14 +2365,18 @@ fn ProjectLowering::unsupported(
   hole : @syntax.Expr,
   reason : String,
   original? : @syntax.Expr,
+  mapped? : @syntax.Expr,
 ) -> @syntax.Expr {
   if self.context.reason.val == "" {
     self.context.reason.val = reason
   }
   if self.context.sites is Some(sites) {
-    sites.add(expr_position(hole), reason)
+    sites.add(expr_position(original.unwrap_or(hole)), reason)
     // Keep visiting arguments of a rejected call in the diagnostic pass.
     // Later refusals already have visited the original children.
+    if mapped is Some(retained) {
+      return retained
+    }
     if original is Some(parent) {
       return @syntax.MapVisitor::visit_Expr(
         @syntax.MapVisitor::base(self),

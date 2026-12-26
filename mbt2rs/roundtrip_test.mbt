@@ -1288,3 +1288,119 @@ test "WI110 draft reports repeated effect mismatches beyond a source gap" {
     msg=draft,
   )
 }
+
+///|
+test "WI110 draft keeps the text whitespace set after earlier rejections" {
+  let source =
+    #|fn inspect(s : String, n : Int) -> String {
+    #|  ignore(-n)
+    #|  let a = s.trim().to_owned()
+    #|  let b = s.trim_start().to_owned()
+    #|  let c = s.trim_end().to_owned()
+    #|  let blank = s.trim().is_empty()
+    #|  let same = s.trim() == "a"
+    #|  let width = s.trim_end().length()
+    #|  let fixed = s.trim(chars="x").to_owned()
+    #|  a
+    #|}
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let report : Array[String] = []
+  let strict = @mbt2rs.to_rust_project(items, source, report~)
+  let reasons : Array[String] = []
+  let draft = @mbt2rs.to_rust_project(items, source, draft=true, report=reasons)
+  assert_true(strict.contains("compile_error!(") && strict.contains(source))
+  assert_eq(reasons, report)
+  assert_eq(report.length(), 1)
+  assert_true(report[0].contains("unary minus"))
+  let sketch = draft.split("// | }\n").last().unwrap().to_owned()
+  // U+0085 is a Rust whitespace character but must survive MoonBit trim.
+  let sample = "\u0085a\u0085"
+  assert_eq(sample.trim().to_owned(), sample)
+  assert_eq(sample.trim_start().to_owned(), sample)
+  assert_eq(sample.trim_end().to_owned(), sample)
+  for
+    pair in [
+      (3, "trim"),
+      (4, "trim_start"),
+      (5, "trim_end"),
+      (6, "trim"),
+      (7, "trim"),
+      (8, "trim_end"),
+    ] {
+    let (line, name) = pair
+    assert_true(draft.contains("//   line \{line}: \{name}: "), msg=draft)
+    assert_false(sketch.contains("." + name + "()"), msg=sketch)
+    assert_true(
+      sketch.contains("." + name + "_matches(|ch| \"\\t\\n\\r \".contains(ch))"),
+      msg=sketch,
+    )
+  }
+  assert_true(
+    draft.contains("//   line 9: trim:") &&
+    sketch.contains(".trim_matches(|ch| \"x\".contains(ch))"),
+    msg=sketch,
+  )
+  assert_true(sketch.contains("encode_utf16().count()"), msg=sketch)
+  assert_false(sketch.contains(".len()"), msg=sketch)
+}
+
+///|
+test "WI110 draft trims under a rejected parent without guessing user methods" {
+  let source =
+    #|fn hidden(s : String) -> Unit { unknown(s.trim_end(), s.trim_start()) }
+    #|fn mystery(s : Custom) -> Unit { ignore(s.trim()) }
+    #|fn clean(s : String) -> String { s.trim().to_owned() }
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let strict = @mbt2rs.to_rust_project(items, source)
+  let draft = @mbt2rs.to_rust_project(items, source, draft=true)
+  assert_true(
+    draft.contains(".trim_end_matches(") &&
+    draft.contains(".trim_start_matches("),
+    msg=draft,
+  )
+  assert_true(
+    draft.contains("//   line 2: method trim:") &&
+    draft.contains("let _ = s.trim()"),
+    msg=draft,
+  )
+  assert_eq(draft.split("// UNPROVEN:").count(), 3, msg=draft)
+  assert_eq(strict.split("compile_error!(").count(), 3, msg=strict)
+  assert_eq(
+    draft.split("// MoonBit declaration 3,").last().unwrap().to_owned(),
+    strict.split("// MoonBit declaration 3,").last().unwrap().to_owned(),
+  )
+}
+
+///|
+test "WI110 draft separates nested trim sites starting at one receiver" {
+  let source =
+    #|fn repeated(s : String, n : Int) -> String {
+    #|  ignore(-n)
+    #|  s.trim().trim().to_owned()
+    #|}
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let draft = @mbt2rs.to_rust_project(items, source, draft=true)
+  assert_eq(draft.split("//   line 3: trim:").count(), 3, msg=draft)
+  assert_eq(draft.split(".trim_matches(").count(), 3, msg=draft)
+}
+
+///|
+test "WI110 draft lists trim sites when a later gate rejects a lowered body" {
+  let source =
+    #|fn version(s : String) -> String {
+    #|  let tag = s.trim().to_owned()
+    #|  tag + ".dirty"
+    #|}
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let draft = @mbt2rs.to_rust_project(items, source, draft=true)
+  assert_true(draft.contains("trim_matches("), msg=draft)
+  assert_true(
+    draft.contains("//   line 2: trim:") &&
+    draft.contains("//   line 3: operator +:"),
+    msg=draft,
+  )
+}
