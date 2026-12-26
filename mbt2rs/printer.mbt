@@ -43,11 +43,11 @@ pub fn to_rust(impls : @syntax.Impls) -> String {
 
 ///|
 /// Print a single top-level implementation as Rust.
-fn rust_print_impl(buf : StringBuilder, impl_ : @syntax.Impl) -> Unit {
+fn rust_print_impl(buf : StringBuilder, impl_ : @syntax.Impl, project~ : Bool = false) -> Unit {
   match impl_ {
     TopFuncDef(fun_decl~, decl_body~, ..) => {
       rust_print_fun_decl(buf, fun_decl)
-      rust_print_decl_body(buf, decl_body)
+      rust_print_decl_body(buf, decl_body, result=if project { fun_decl.return_type } else { None })
     }
     TopTypeDef(type_decl) => rust_print_type_decl(buf, type_decl)
     TopLetDef(binder~, ty~, expr~, vis~, is_constant~, attrs~, doc~, ..) => {
@@ -306,12 +306,19 @@ fn rust_print_fun_decl(buf : StringBuilder, decl : @syntax.FunDecl) -> Unit {
 fn rust_print_decl_body(
   buf : StringBuilder,
   body : @syntax.DeclBody,
+  result~ : @syntax.Type? = None,
   indent~ : Int32 = 0,
 ) -> Unit {
   match body {
     DeclBody(expr~) => {
       buf.write_string("{\n")
       rust_print_indent(buf, indent + 1)
+      if expr is Record(type_name=None, ..) &&
+        result is Some(Name(constr_id~, tys~, ..)) &&
+        tys.is_empty() {
+        rust_print_constr_id(buf, constr_id)
+        buf.write_char(' ')
+      }
       rust_print_expr(buf, expr, indent=indent + 1)
       buf.write_char('\n')
       rust_print_indent(buf, indent)
@@ -739,7 +746,7 @@ pub fn to_rust_project(impls : @syntax.Impls, source : String) -> String {
     index += 1
     let loc = item.loc()
     let buf = StringBuilder::StringBuilder()
-    rust_print_impl(buf, item)
+    rust_print_impl(buf, item, project=true)
     let preview = buf.to_string()
     out.write_string(
       "// MoonBit declaration \{index}, line \{loc.start.lnum}\n",

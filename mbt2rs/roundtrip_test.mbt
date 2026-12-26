@@ -170,3 +170,13 @@ test "project rejects holes and continue arguments but preserves ordinary string
   assert_true(output.contains("continue i + 1"))
   assert_true(output.contains("fn greeting() -> String"))
 }
+
+///|
+test "direct record return gets its constructor from the signature" {
+  let source = "fn point(x : Int) -> Point { { x, y: 1 } }"
+  let (items, errors) = @moonbitlang/parser.parse_string(source)
+  assert_eq(errors.length(), 0)
+  let output = @mbt2rs.to_rust_project(items, source)
+  assert_true(output.contains("-> Point {"))
+  assert_true(output.contains("Point { x, y: 1 }"))
+}
