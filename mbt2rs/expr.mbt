@@ -241,33 +241,22 @@ fn rust_print_expr(
       rust_print_indent(buf, indent)
       buf.write_char('}')
     }
-    While(loop_cond~, loop_body~, while_else~, label~, ..) => {
-      match label {
-        Some(l) =>
-          buf.write_string(
-            "/* NOTE: MoonBit loop label `\{l.name}~` has no Rust equivalent. Use Rust loop labels `'\{l.name}: while` if needed. */ ",
-          )
-        None => ()
-      }
-      buf.write_string("while ")
-      rust_print_condition(buf, loop_cond)
-      buf.write_string(" {\n")
-      rust_print_indent(buf, indent + 1)
-      rust_print_expr(buf, loop_body, indent=indent + 1)
+    Break(arg=Some(value), label=None, ..) => {
+      buf.write_string("break ")
+      rust_print_expr(buf, value, indent~)
+    }
+    Defer(expr=DotApply(method_name={ name: "$receiver", .. }, ..), ..) =>
+      render_control(buf, plan_control(expr), indent)
+    Defer(expr~, body~, ..) => {
+      let cleanup = StringBuilder::StringBuilder()
+      rust_print_expr(cleanup, expr, indent~)
+      rust_todo(buf, "defer expression", hint="Run at scope exit: \{cleanup}")
       buf.write_char('\n')
       rust_print_indent(buf, indent)
-      buf.write_char('}')
-      match while_else {
-        Some(e) => {
-          buf.write_string(
-            " /* while-else: Rust has no while-else. This block runs when the loop condition is initially false or loop completes without break. */;\n",
-          )
-          rust_print_indent(buf, indent)
-          rust_print_expr(buf, e, indent~)
-        }
-        None => ()
-      }
+      rust_print_expr(buf, body, indent~)
     }
+    While(..) | For(..) | Raise(..) | Break(..) | Continue(..) =>
+      render_control(buf, plan_control(expr), indent)
     ForEach(patterns~, expr~, body~, else_block~, label~, ..) => {
       match label {
         Some(l) =>
@@ -305,57 +294,6 @@ fn rust_print_expr(
           buf.write_string(
             " /* for-else: Rust has no for-else. This block runs when the iterator is empty or loop completes without break. */;\n",
           )
-          rust_print_indent(buf, indent)
-          rust_print_expr(buf, e, indent~)
-        }
-        None => ()
-      }
-    }
-    For(binders~, condition~, continue_block~, body~, for_else~, label~, ..) => {
-      // Desugar: for i = 0; cond; i = i + 1 { body }
-      //       → { let mut i = 0; while cond { body; i = i + 1; } }
-      match label {
-        Some(l) =>
-          buf.write_string(
-            "/* NOTE: loop label `\{l.name}~`. Use `'\{l.name}: while` in Rust. */ ",
-          )
-        None => ()
-      }
-      // Emit binders as let mut
-      for b in binders {
-        buf.write_string("let mut ")
-        buf.write_string(b.0.name)
-        buf.write_string(" = ")
-        rust_print_expr(buf, b.1, indent~)
-        buf.write_string(";\n")
-        rust_print_indent(buf, indent)
-      }
-      buf.write_string("while ")
-      match condition {
-        Some(c) => rust_print_expr(buf, c, indent~)
-        None => buf.write_string("true")
-      }
-      buf.write_string(" {\n")
-      rust_print_indent(buf, indent + 1)
-      rust_print_expr(buf, body, indent=indent + 1)
-      // Emit continue block (update expressions)
-      if !continue_block.is_empty() {
-        buf.write_string(";\n")
-        for cb in continue_block {
-          rust_print_indent(buf, indent + 1)
-          buf.write_string(cb.0.name)
-          buf.write_string(" = ")
-          rust_print_expr(buf, cb.1, indent=indent + 1)
-          buf.write_string(";\n")
-        }
-      } else {
-        buf.write_char('\n')
-      }
-      rust_print_indent(buf, indent)
-      buf.write_char('}')
-      match for_else {
-        Some(e) => {
-          buf.write_string(" /* for-else: */ ;\n")
           rust_print_indent(buf, indent)
           rust_print_expr(buf, e, indent~)
         }
@@ -735,31 +673,6 @@ fn rust_print_expr(
         None => ()
       }
     }
-    Raise(err_value~, ..) => {
-      buf.write_string("return Err(")
-      rust_print_expr(buf, err_value)
-      buf.write_char(')')
-    }
-    Break(arg~, label~, ..) => {
-      if label is Some(_) {
-        buf.write_char('\u0000')
-      }
-      buf.write_string("break")
-      match arg {
-        Some(e) => {
-          buf.write_char(' ')
-          rust_print_expr(buf, e)
-        }
-        None => ()
-      }
-    }
-    Continue(args~, label~, ..) => {
-      if !args.is_empty() || label is Some(_) {
-        buf.write_char('\u0000')
-      }
-      buf.write_string("continue")
-    }
-
     // Error handling
     Try(body~, catch_~, try_else~, ..) =>
       if !catch_.is_empty() || try_else is Some(_) {
@@ -855,28 +768,6 @@ fn rust_print_expr(
       rust_print_indent(buf, indent)
       rust_print_expr(buf, body, indent~)
     }
-    Defer(
-      expr=DotApply(self=action, method_name={ name: "$receiver", .. }, ..),
-      body~,
-      ..
-    ) => {
-      buf.write_string(
-        "let mut __mbt_scope = MbtScope::new(self, |__mbt_target| { ",
-      )
-      rust_print_expr(buf, action)
-      buf.write_string("; });\n")
-      rust_print_indent(buf, indent)
-      rust_print_expr(buf, body, indent~)
-    }
-    Defer(expr~, body~, ..) => {
-      let cleanup = StringBuilder::StringBuilder()
-      rust_print_expr(cleanup, expr, indent~)
-      rust_todo(buf, "defer expression", hint="Run at scope exit: \{cleanup}")
-      buf.write_char('\n')
-      rust_print_indent(buf, indent)
-      rust_print_expr(buf, body, indent~)
-    }
-
     // Hole
     Hole(kind~, ..) => {
       buf.write_char('\u0000')
