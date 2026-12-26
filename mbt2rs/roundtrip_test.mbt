@@ -155,3 +155,18 @@ test "roundtrip: array literal" {
     ["fn nums(", "Vec<i32>", "vec![1, 2, 3]"],
   )
 }
+
+///|
+test "project rejects holes and continue arguments but preserves ordinary strings" {
+  let source =
+    #|fn placeholder() -> Int { ... }
+    #|fn advance(n : Int) -> Int { for i = n { continue i + 1 } }
+    #|fn greeting() -> String { "todo!()" }
+  let (items, errors) = @moonbitlang/parser.parse_string(source)
+  assert_eq(errors.length(), 0)
+  let output = @mbt2rs.to_rust_project(items, source)
+  assert_eq(output.split("compile_error!(").count(), 3)
+  assert_true(output.contains("fn placeholder() -> Int { ... }"))
+  assert_true(output.contains("continue i + 1"))
+  assert_true(output.contains("fn greeting() -> String"))
+}

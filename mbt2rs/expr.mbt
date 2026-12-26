@@ -593,7 +593,10 @@ pub fn rust_print_expr(
       rust_print_expr(buf, err_value)
       buf.write_char(')')
     }
-    Break(arg~, ..) => {
+    Break(arg~, label~, ..) => {
+      if label is Some(_) {
+        buf.write_char('\u0000')
+      }
       buf.write_string("break")
       match arg {
         Some(e) => {
@@ -603,7 +606,12 @@ pub fn rust_print_expr(
         None => ()
       }
     }
-    Continue(..) => buf.write_string("continue")
+    Continue(args~, label~, ..) => {
+      if !args.is_empty() || label is Some(_) {
+        buf.write_char('\u0000')
+      }
+      buf.write_string("continue")
+    }
 
     // Error handling
     Try(body~, catch_~, try_else~, ..) =>
@@ -694,12 +702,14 @@ pub fn rust_print_expr(
     }
 
     // Hole
-    Hole(kind~, ..) =>
+    Hole(kind~, ..) => {
+      buf.write_char('\u0000')
       match kind {
         Synthesized => buf.write_string("todo!()")
         Incomplete => buf.write_string("todo!(\"...\")")
         Todo => buf.write_string("todo!()")
       }
+    }
 
     // Map
     Map(elems~, ..) => {
@@ -860,7 +870,10 @@ pub fn rust_print_expr(
         "template writing",
         hint="Use write! with the Rust output buffer.",
       )
-    StaticAssert(body~, ..) => rust_print_expr(buf, body)
+    StaticAssert(body~, ..) => {
+      buf.write_char('\u0000')
+      rust_print_expr(buf, body)
+    }
   }
 }
 
