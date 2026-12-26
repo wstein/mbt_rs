@@ -62,6 +62,7 @@ pub fn rust_print_expr(
     }
 
     // Function application
+    Apply(func=Constr(constr={ name: { name: "StringBuilder", .. }, extra_info: NoExtraInfo, .. }, ..), args~, ..) if args.is_empty() => buf.write_string("String::new()")
     Apply(func~, args~, ..) => {
       // Check if this is a MoonBit builtin with a Rust mapping
       let call_kind = match func {
@@ -522,6 +523,12 @@ pub fn rust_print_expr(
       buf.write_string("::")
       buf.write_string(method_name.name)
     }
+    DotApply(self~, method_name={name:"replace", ..}, args~, return_self=false, ..) if args.length() == 2 => {
+      rust_print_expr(buf, self)
+      buf.write_string(".replacen(")
+      rust_print_arguments(buf, args)
+      buf.write_string(", 1)")
+    }
     DotApply(
       self~,
       method_name={ name: "to_int", .. },
@@ -789,7 +796,11 @@ pub fn rust_print_expr(
           Source(src) => {
             buf.write_string("{}")
             let arg_buf = StringBuilder::StringBuilder()
-            arg_buf.write_string(src.source)
+            if interpolation_expr(src.source) is Some(expr) {
+              rust_print_expr(arg_buf, expr)
+            } else {
+              rust_todo(arg_buf, "unparsed interpolation", hint=src.source)
+            }
             args.push(arg_buf)
           }
         }

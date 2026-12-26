@@ -751,12 +751,25 @@ fn rust_print_rust_attrs(
 pub fn to_rust_project(impls : @syntax.Impls, source : String) -> String {
   let out = StringBuilder::StringBuilder()
   let mut index = 0
+  let mut emitted_slice = false
+  let slice_used = Ref(false)
   for item in impls {
     index += 1
     let loc = item.loc()
     let buf = StringBuilder::StringBuilder()
-    rust_print_impl(buf, project_loops(item), project=true)
+    rust_print_impl(buf, project_loops(item, slice_used), project=true)
     let preview = buf.to_string()
+    if slice_used.val && !emitted_slice {
+      emitted_slice = true
+      let helper =
+        #|fn mbt_string_slice(value: &str, start: usize, end: usize) -> String {
+        #|    let units: Vec<_> = value.encode_utf16().collect();
+        #|    let end = if end == usize::MAX { units.len() } else { end };
+        #|    String::from_utf16(&units[start..end]).expect("string slice splits a surrogate pair")
+        #|}
+      out.write_string(helper)
+      out.write_char('\n')
+    }
     out.write_string(
       "// MoonBit declaration \{index}, line \{loc.start.lnum}\n",
     )

@@ -14,6 +14,9 @@ test "original model comparison" {
   for input in ["", "hi🌊", "a\u{0}\u{1f}b", "\u{7f}\u{9f}\u{61c}\u{202e}\u{2069}"] {
     println("OBS " + clean_text(input))
   }
+  for value in ["short", "2026-02-13T04:05:06Z", "2026-02-13T04:05:06+01:23:45", "🌊2026-01-01T04:05:06Z"] {
+    println("OBS " + viewer_date(value))
+  }
 }
 MBT
 (
@@ -21,12 +24,17 @@ MBT
     moon test --target native --filter 'original model comparison' .
 ) > "$tmp/oracle"
 grep '^OBS ' "$tmp/oracle" > "$tmp/moon"
-test "$(wc -l < "$tmp/moon")" = 4
+test "$(wc -l < "$tmp/moon")" = 8
 sed -n '/^pub fn clean_text(/,/^}/p' "$output" > "$tmp/compare.rs"
+sed -n '/^fn mbt_string_slice(/,/^}/p' "$output" >> "$tmp/compare.rs"
+sed -n '/^fn viewer_date(/,/^}/p' "$output" >> "$tmp/compare.rs"
 cat >> "$tmp/compare.rs" <<'RS'
 fn main() {
     for input in ["", "hi🌊", "a\u{0}\u{1f}b", "\u{7f}\u{9f}\u{61c}\u{202e}\u{2069}"] {
         println!("OBS {}", clean_text(input.to_owned()));
+    }
+    for value in ["short", "2026-02-13T04:05:06Z", "2026-02-13T04:05:06+01:23:45", "🌊2026-01-01T04:05:06Z"] {
+        println!("OBS {}", viewer_date(value.to_owned()));
     }
 }
 RS
