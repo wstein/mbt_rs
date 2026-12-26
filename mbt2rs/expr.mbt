@@ -697,48 +697,9 @@ fn rust_print_expr(
       }
     }
     // Error handling
-    Try(body~, catch_~, try_else~, ..) =>
-      if !catch_.is_empty() || try_else is Some(_) {
-        buf.write_string("match ")
-        rust_print_expr(buf, body, indent~)
-        buf.write_string(" {\n")
-        if !catch_.is_empty() {
-          rust_print_indent(buf, indent + 1)
-          buf.write_string("Err(e) => match e {\n")
-          for c in catch_ {
-            rust_print_indent(buf, indent + 2)
-            rust_print_pattern(buf, c.pattern)
-            buf.write_string(" => ")
-            rust_print_expr(buf, c.body, indent=indent + 2)
-            buf.write_string(",\n")
-          }
-          rust_print_indent(buf, indent + 1)
-          buf.write_string("},\n")
-        }
-        match try_else {
-          Some(cases) => {
-            rust_print_indent(buf, indent + 1)
-            buf.write_string("Ok(v) => match v {\n")
-            for c in cases {
-              rust_print_indent(buf, indent + 2)
-              rust_print_pattern(buf, c.pattern)
-              buf.write_string(" => ")
-              rust_print_expr(buf, c.body, indent=indent + 2)
-              buf.write_string(",\n")
-            }
-            rust_print_indent(buf, indent + 1)
-            buf.write_string("},\n")
-          }
-          None => {
-            rust_print_indent(buf, indent + 1)
-            buf.write_string("Ok(v) => v,\n")
-          }
-        }
-        rust_print_indent(buf, indent)
-        buf.write_char('}')
-      } else {
-        rust_print_expr(buf, body, indent~)
-      }
+    Try(catch_=Empty, try_else=None, body~, ..) =>
+      rust_print_expr(buf, body, indent~)
+    Try(..) => render_control(buf, plan_control(expr), indent)
     TryOperator(body~, kind~, ..) => {
       // Unwrap Group(Brace) wrapper that parser adds around try body
       let inner = match body {

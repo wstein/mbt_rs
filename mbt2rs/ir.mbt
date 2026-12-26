@@ -19,6 +19,7 @@ priv enum RustControl {
   Conditional(@syntax.Expr, @syntax.Expr, @syntax.Expr?)
   Exit
   Next
+  Handle(@syntax.Expr, Array[RustArm], SuccessEdge)
   Fail(@syntax.Expr)
   Scope(@syntax.Expr, @syntax.Expr)
   Unsupported(String)
@@ -76,6 +77,21 @@ fn plan_control(expr : @syntax.Expr) -> ControlIR {
     }
     Break(arg=None, label=None, ..) => Exit
     Continue(args=Empty, label=None, ..) => Next
+    Try(body~, catch_~, try_else~, ..) =>
+      if catch_.is_empty() ||
+        catch_.iter().any(fn(c) { c.guard_ is Some(_) }) ||
+        (
+          try_else is Some(cases) &&
+          (cases.is_empty() || cases.iter().any(fn(c) { c.guard_ is Some(_) }))
+        ) {
+        Unsupported("guarded or incomplete result arm")
+      } else {
+        let ok : SuccessEdge = match try_else {
+          Some(branches) => Cases(lower_arms(branches))
+          None => Identity
+        }
+        Handle(body, lower_arms(catch_), ok)
+      }
     Raise(err_value~, ..) => Fail(err_value)
     Defer(
       expr=DotApply(self=action, method_name={ name: "$receiver", .. }, ..),
@@ -149,6 +165,24 @@ fn render_control(
     }
     Exit => buf.write_string("break")
     Next => buf.write_string("continue")
+    Handle(input, errors, success) => {
+      buf.write_string("match ")
+      rust_print_expr(buf, input, indent~)
+      buf.write_string(" {\n")
+      rust_print_indent(buf, indent + 1)
+      buf.write_string("Err(e) => match e {\n")
+      render_branches(buf, errors, indent)
+      rust_print_indent(buf, indent + 1)
+      match success {
+        Identity => buf.write_string("Ok(v) => v,\n")
+        Cases(branches) => {
+          buf.write_string("Ok(v) => match v {\n")
+          render_branches(buf, branches, indent)
+        }
+      }
+      rust_print_indent(buf, indent)
+      buf.write_char('}')
+    }
     Fail(value) => {
       buf.write_string("return Err(")
       rust_print_expr(buf, value)
@@ -168,4 +202,41 @@ fn render_control(
       buf.write_char('\u0000')
     }
   }
+}
+
+///|
+priv struct RustArm {
+  test_pattern : @syntax.Pattern
+  value : @syntax.Expr
+}
+
+///|
+priv enum SuccessEdge {
+  Identity
+  Cases(Array[RustArm])
+}
+
+///|
+fn lower_arms(cases : @list.List[@syntax.Case]) -> Array[RustArm] {
+  cases
+  .iter()
+  .map(fn(arm) { RustArm::{ test_pattern: arm.pattern, value: arm.body, } })
+  .collect()
+}
+
+///|
+fn render_branches(
+  buf : RustWriter,
+  arms : Array[RustArm],
+  indent : Int32,
+) -> Unit {
+  for arm in arms {
+    rust_print_indent(buf, indent + 2)
+    rust_print_pattern(buf, arm.test_pattern)
+    buf.write_string(" => ")
+    rust_print_expr(buf, arm.value, indent=indent + 2)
+    buf.write_string(",\n")
+  }
+  rust_print_indent(buf, indent + 1)
+  buf.write_string("},\n")
 }

@@ -16,3 +16,19 @@ test "control planning keeps loop origins and refuses jumps across a step" {
     assert_eq(control.node is Counted(_, _, _, _, _), pair.1, msg=pair.0)
   }
 }
+
+///|
+test "control planning assigns separate success and failure branches" {
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(
+    "fn f() -> Int { try task() catch { _ => 41 } }",
+  )
+  assert_eq(diagnostics.length(), 0)
+  guard items is More(TopFuncDef(decl_body=DeclBody(expr~), ..), ..) else {
+    fail("missing fn")
+  }
+  guard plan_control(expr).node is Handle(_, errors, success) else {
+    fail("missing Result edge")
+  }
+  assert_eq(errors.length(), 1)
+  assert_true(success is Identity)
+}
