@@ -43,7 +43,12 @@ pub fn to_rust(impls : @syntax.Impls) -> String {
 
 ///|
 /// Print a single top-level implementation as Rust.
-fn rust_print_impl(buf : StringBuilder, impl_ : @syntax.Impl, project~ : Bool = false) -> Unit {
+fn rust_print_impl(
+  buf : StringBuilder,
+  impl_ : @syntax.Impl,
+  project~ : Bool = false,
+  shared~ : Array[String] = [],
+) -> Unit {
   match impl_ {
     TopFuncDef(fun_decl~, decl_body~, ..) => {
       if fun_decl.type_name is Some(owner) {
@@ -52,10 +57,11 @@ fn rust_print_impl(buf : StringBuilder, impl_ : @syntax.Impl, project~ : Bool = 
         buf.write_string(" {\n")
         rust_print_indent(buf, 1)
       }
-      rust_print_fun_decl(buf, fun_decl)
+      rust_print_fun_decl(buf, fun_decl, project~, shared~)
       rust_print_decl_body(
         buf,
         decl_body,
+        defaults=if project { fun_decl.decl_params } else { None },
         result=if project { fun_decl.return_type } else { None },
         indent=if fun_decl.type_name is Some(_) { 1 } else { 0 },
       )
@@ -71,7 +77,9 @@ fn rust_print_impl(buf : StringBuilder, impl_ : @syntax.Impl, project~ : Bool = 
       if project && type_decl.components is Error(_) {
         let name = type_decl.tycon
         buf.write_string("\nimpl std::fmt::Display for \{name} {\n")
-        buf.write_string("    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { std::fmt::Debug::fmt(self, f) }\n")
+        buf.write_string(
+          "    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { std::fmt::Debug::fmt(self, f) }\n",
+        )
         buf.write_string("}\nimpl std::error::Error for \{name} {}")
       }
     }
@@ -253,19 +261,65 @@ fn rust_convert_name(name : String) -> String {
 /// Escape keywords accepted as MoonBit package aliases or qualified symbols.
 fn rust_path_segment(name : String) -> String {
   match name {
-    "as" | "async" | "await" | "become" | "box" | "break" | "const" |
-    "continue" | "do" | "dyn" | "else" | "enum" | "extern" | "false" |
-    "final" | "fn" | "for" | "gen" | "if" | "impl" | "in" | "let" |
-    "loop" | "macro" | "match" | "mod" | "move" | "mut" | "override" |
-    "priv" | "pub" | "ref" | "return" | "static" | "struct" | "trait" |
-    "true" | "try" | "type" | "typeof" | "union" | "unsafe" | "unsized" |
-    "use" | "virtual" | "where" | "while" | "yield" => "r#" + name
+    "as"
+    | "async"
+    | "await"
+    | "become"
+    | "box"
+    | "break"
+    | "const"
+    | "continue"
+    | "do"
+    | "dyn"
+    | "else"
+    | "enum"
+    | "extern"
+    | "false"
+    | "final"
+    | "fn"
+    | "for"
+    | "gen"
+    | "if"
+    | "impl"
+    | "in"
+    | "let"
+    | "loop"
+    | "macro"
+    | "match"
+    | "mod"
+    | "move"
+    | "mut"
+    | "override"
+    | "priv"
+    | "pub"
+    | "ref"
+    | "return"
+    | "static"
+    | "struct"
+    | "trait"
+    | "true"
+    | "try"
+    | "type"
+    | "typeof"
+    | "union"
+    | "unsafe"
+    | "unsized"
+    | "use"
+    | "virtual"
+    | "where"
+    | "while"
+    | "yield" => "r#" + name
     _ => name
   }
 }
 
 ///|
-fn rust_print_fun_decl(buf : StringBuilder, decl : @syntax.FunDecl) -> Unit {
+fn rust_print_fun_decl(
+  buf : StringBuilder,
+  decl : @syntax.FunDecl,
+  project~ : Bool = false,
+  shared~ : Array[String] = [],
+) -> Unit {
   rust_print_visibility(buf, decl.vis)
   match decl.is_async {
     Some(_) => buf.write_string("async fn ")
@@ -275,7 +329,13 @@ fn rust_print_fun_decl(buf : StringBuilder, decl : @syntax.FunDecl) -> Unit {
   rust_print_quantifiers(buf, decl.quantifiers)
   buf.write_char('(')
   match decl.decl_params {
-    Some(params) => rust_print_parameters(buf, params)
+    Some(params) =>
+      rust_print_parameters(
+        buf,
+        params,
+        shared~,
+        receiver=project && decl.type_name is Some(_),
+      )
     None => ()
   }
   buf.write_char(')')
@@ -327,12 +387,24 @@ fn rust_print_decl_body(
   buf : StringBuilder,
   body : @syntax.DeclBody,
   result~ : @syntax.Type? = None,
+  defaults~ : @list.List[@syntax.Parameter]? = None,
   indent~ : Int32 = 0,
 ) -> Unit {
   match body {
     DeclBody(expr~) => {
       buf.write_string("{\n")
       rust_print_indent(buf, indent + 1)
+      if defaults is Some(params) {
+        for p in params {
+          if p is Optional(binder~, default~, ..) {
+            let name = rust_convert_name(binder.name)
+            buf.write_string("let \{name} = \{name}.unwrap_or_else(|| ")
+            rust_print_expr(buf, default)
+            buf.write_string(");\n")
+            rust_print_indent(buf, indent + 1)
+          }
+        }
+      }
       if expr is Record(type_name=None, ..) &&
         result is Some(Name(constr_id~, tys~, ..)) &&
         tys.is_empty() {
@@ -677,11 +749,18 @@ fn rust_print_constr_params(
 fn rust_print_parameters(
   buf : StringBuilder,
   params : @list.List[@syntax.Parameter],
+  receiver~ : Bool = false,
+  shared~ : Array[String] = [],
 ) -> Unit {
   let mut first = true
   for p in params {
     if !first {
       buf.write_string(", ")
+    }
+    if first && receiver && p is Positional(binder={ name: "self", .. }, ..) {
+      first = false
+      buf.write_string("&self")
+      continue
     }
     first = false
     match p {
@@ -690,6 +769,11 @@ fn rust_print_parameters(
         match ty {
           Some(t) => {
             buf.write_string(": ")
+            if t is Name(constr_id~, ..) &&
+              constr_id.id is Ident(name~) &&
+              shared.contains(name) {
+              buf.write_char('&')
+            }
             rust_print_type(buf, t)
           }
           None => ()
@@ -763,13 +847,24 @@ pub fn to_rust_project(impls : @syntax.Impls, source : String) -> String {
   let out = StringBuilder::StringBuilder()
   let mut index = 0
   let mut emitted_slice = false
+  let mut emitted_map = false
   let context = project_context(impls)
   for item in impls {
     index += 1
     let loc = item.loc()
     let buf = StringBuilder::StringBuilder()
-    rust_print_impl(buf, lower_project_item(item, context), project=true)
+    rust_print_impl(
+      buf,
+      lower_project_item(item, context),
+      project=true,
+      shared=context.shared_records,
+    )
     let preview = buf.to_string()
+    if context.map_used.val && !emitted_map {
+      emitted_map = true
+      out.write_string(shared_map_runtime)
+      out.write_char('\n')
+    }
     if context.slice_used.val && !emitted_slice {
       emitted_slice = true
       let helper =

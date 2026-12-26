@@ -5,16 +5,125 @@ priv struct ProjectLowering {
   strings : Array[String]
   context : ProjectContext
   raising : Bool
+  maps : Array[String]
+  records : Map[String, String]
   slice_used : Ref[Bool]
 }
 
 ///|
 impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
+  if expr
+    is Let(pattern=Constraint(pat=Var(binder), ty=Name(constr_id~, ..), ..), ..) &&
+    constr_id.id is Ident(name="Map") {
+    self.maps.push(binder.name)
+  }
   let mapped = @syntax.MapVisitor::visit_Expr(
     @syntax.MapVisitor::base(self),
     expr,
   )
   match mapped {
+    Apply(
+      func=Constr(
+        constr={ name: { name: "Map", .. }, extra_info: NoExtraInfo, .. },
+        ..
+      ),
+      args=More({ value: Array(exprs=Empty, ..), .. }, tail=Empty),
+      loc~,
+    ) => {
+      self.context.map_used.val = true
+      Apply(
+        func=Ident(id={ name: Dot(pkg="MbtMap", id="new"), loc, }, loc~),
+        args=@list.List([]),
+        loc~,
+      )
+    }
+    Map(elems~, loc~) => {
+      self.context.map_used.val = true
+      let pairs = elems.map(fn(e) {
+        let key = @syntax.Expr::Constant(c=e.key, loc=e.key_loc)
+        let owned = if e.key is String(_) {
+          rust_method(key, "to_owned", [])
+        } else {
+          key
+        }
+        @syntax.Expr::Tuple(exprs=@list.List([owned, e.expr]), loc=e.loc)
+      })
+      let entries = @syntax.Expr::Array(exprs=pairs, is_iter=false, loc~)
+      Apply(
+        func=Ident(id={ name: Dot(pkg="MbtMap", id="from"), loc, }, loc~),
+        args=@list.List([{ kind: Positional, value: entries, }]),
+        loc~,
+      )
+    }
+    ArraySet(array~, index~, value~, ..) if self.is_map(array) => {
+      let key = if index is Constant(c=String(_), ..) {
+        rust_method(index, "to_owned", [])
+      } else {
+        index
+      }
+      rust_method(array, "set", [key, rust_method(value, "clone", [])])
+    }
+    Field(
+      record=Ident(id={ name: Ident(name~), .. }, ..) as receiver,
+      accessor=Label(label),
+      loc~,
+    ) if self.records.contains(name) &&
+      self.context.owned_fields.contains((self.records[name], label.name)) =>
+      rust_method(
+        Field(record=receiver, accessor=Label(label), loc~),
+        "clone",
+        [],
+      )
+    DotApply(
+      self=Ident(id={ name: Ident(name~), .. }, ..) as input,
+      method_name={ name: "get", .. },
+      args~,
+      ..
+    ) if self.maps.contains(name) =>
+      rust_method(
+        input,
+        "get",
+        args.iter().map(arg => rust_method(arg.value, "clone", [])).collect(),
+      )
+    DotApply(
+      self=input,
+      method_name={ name: "unwrap_or", .. },
+      args=More(
+        {
+          value: ArrayGetSlice(array~, start_index=None, end_index=None, ..),
+          ..
+        },
+        tail=Empty,
+      ),
+      ..
+    ) => rust_method(input, "unwrap_or", [rust_method(array, "as_str", [])])
+    DotApply(
+      self=Field(..) as input,
+      method_name={ name: "map", .. },
+      args~,
+      ..
+    ) => {
+      let iter = rust_method(rust_method(input, "iter", []), "cloned", [])
+      rust_method(iter, "map", args.iter().map(a => a.value).collect())
+    }
+    Apply(func=Ident(id={ name: Ident(name~), .. }, ..) as func, args~, loc~) if self.context.function_params.contains(
+        name,
+      ) => {
+      let types = self.context.function_params[name]
+      let mut index = 0
+      let lowered = args.map(fn(arg) {
+        let i = index
+        index += 1
+        if i < types.length() &&
+          types[i] == "String" &&
+          arg.value is Constant(c=String(_), ..) {
+          { ..arg, value: rust_method(arg.value, "to_owned", []), }
+        } else {
+          arg
+        }
+      })
+      Apply(func~, args=lowered, loc~)
+    }
     Return(return_value=Some(value), loc~) if self.raising => {
       let ok = @syntax.Expr::Apply(
         func=Ident(id={ name: Ident(name="Ok"), loc, }, loc~),
@@ -188,11 +297,20 @@ fn lower_project_item(
   context : ProjectContext,
 ) -> @syntax.Impl {
   let strings = []
+  let maps = []
+  let records : Map[String, String] = Map([])
   if item is TopFuncDef(fun_decl~, ..) && fun_decl.decl_params is Some(params) {
     for param in params {
       if param is Positional(binder~, ty=Some(Name(constr_id~, ..))) &&
         constr_id.id is Ident(name="String") {
         strings.push(binder.name)
+      }
+      if param is Positional(binder~, ty=Some(Name(constr_id~, ..))) &&
+        constr_id.id is Ident(name~) {
+        if name == "Map" {
+          maps.push(binder.name)
+        }
+        records[binder.name] = name
       }
     }
   }
@@ -203,6 +321,8 @@ fn lower_project_item(
     )
   let visitor = ProjectLowering::{
     strings,
+    maps,
+    records,
     slice_used: context.slice_used,
     context,
     raising,
@@ -227,6 +347,10 @@ fn interpolation_expr(source : String) -> @syntax.Expr? {
 
 ///|
 priv struct ProjectContext {
+  map_used : Ref[Bool]
+  shared_records : Array[String]
+  owned_fields : Map[(String, String), Bool]
+  function_params : Map[String, Array[String]]
   records : Array[(String, Array[String])]
   unit_errors : Map[String, String]
   slice_used : Ref[Bool]
@@ -235,9 +359,37 @@ priv struct ProjectContext {
 ///|
 fn project_context(impls : @syntax.Impls) -> ProjectContext {
   let records = []
+  let shared_records = []
+  let owned_fields : Map[(String, String), Bool] = Map([])
+  let function_params : Map[String, Array[String]] = Map([])
   let unit_errors : Map[String, String] = Map([])
   for item in impls {
+    if item is TopFuncDef(fun_decl~, ..) && fun_decl.decl_params is Some(params) {
+      function_params[fun_decl.name.name] = params
+        .iter()
+        .map(fn(p) {
+          if p is Positional(ty=Some(Name(constr_id~, ..)), ..) &&
+            constr_id.id is Ident(name~) {
+            name
+          } else {
+            ""
+          }
+        })
+        .collect()
+    }
     if item is TopTypeDef(decl) {
+      if decl.components is Record(fields~, ..) {
+        for field in fields {
+          if field.ty is Name(constr_id~, ..) &&
+            constr_id.id is Ident(name="Map") {
+            shared_records.push(decl.tycon)
+          }
+          if field.ty is Name(constr_id~, ..) &&
+            constr_id.id is Ident(name="String" | "Map") {
+            owned_fields[(decl.tycon, field.name.label)] = true
+          }
+        }
+      }
       match decl.components {
         Record(fields~, ..) =>
           records.push(
@@ -253,7 +405,15 @@ fn project_context(impls : @syntax.Impls) -> ProjectContext {
       }
     }
   }
-  { records, unit_errors, slice_used: Ref(false), }
+  {
+    shared_records,
+    records,
+    unit_errors,
+    slice_used: Ref(false),
+    map_used: Ref(false),
+    owned_fields,
+    function_params,
+  }
 }
 
 ///|
@@ -289,5 +449,48 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_DeclBody(self, body) {
     DeclBody(expr=wrap_success(expr))
   } else {
     mapped
+  }
+}
+
+///|
+fn rust_method(
+  input : @syntax.Expr,
+  method_id : String,
+  args : Array[@syntax.Expr],
+) -> @syntax.Expr {
+  let loc = input.loc()
+  let values : Array[@syntax.Argument] = args.map(value => {
+    kind: Positional,
+    value,
+  })
+  DotApply(
+    self=input,
+    method_name={ name: method_id, loc, },
+    args=@list.List(values[:]),
+    return_self=false,
+    loc~,
+  )
+}
+
+///|
+fn ProjectLowering::is_map(self : ProjectLowering, expr : @syntax.Expr) -> Bool {
+  match expr {
+    Ident(id={ name: Ident(name~), .. }, ..) => self.maps.contains(name)
+    _ => false
+  }
+}
+
+///|
+impl @syntax.MapVisitor for ProjectLowering with fn visit_Type(self, ty) {
+  let mapped = @syntax.MapVisitor::visit_Type(
+    @syntax.MapVisitor::base(self),
+    ty,
+  )
+  match mapped {
+    Name(constr_id={ id: Ident(name="Map"), .. } as cid, tys~, loc~) => {
+      self.context.map_used.val = true
+      Name(constr_id={ ..cid, id: Ident(name="MbtMap"), }, tys~, loc~)
+    }
+    _ => mapped
   }
 }

@@ -62,7 +62,18 @@ pub fn rust_print_expr(
     }
 
     // Function application
-    Apply(func=Constr(constr={ name: { name: "StringBuilder", .. }, extra_info: NoExtraInfo, .. }, ..), args~, ..) if args.is_empty() => buf.write_string("String::new()")
+    Apply(
+      func=Constr(
+        constr={
+          name: { name: "StringBuilder", .. },
+          extra_info: NoExtraInfo,
+          ..
+        },
+        ..
+      ),
+      args~,
+      ..
+    ) if args.is_empty() => buf.write_string("String::new()")
     Apply(func~, args~, ..) => {
       // Check if this is a MoonBit builtin with a Rust mapping
       let call_kind = match func {
@@ -77,9 +88,14 @@ pub fn rust_print_expr(
         Macro(macro_name) => {
           buf.write_string(macro_name)
           buf.write_string("!(")
-          if (macro_name == "println" || macro_name == "print" ||
-              macro_name == "eprintln" || macro_name == "eprint" ||
-              macro_name == "panic") && !args.is_empty() {
+          if (
+              macro_name == "println" ||
+              macro_name == "print" ||
+              macro_name == "eprintln" ||
+              macro_name == "eprint" ||
+              macro_name == "panic"
+            ) &&
+            !args.is_empty() {
             buf.write_string("\"{}\", ")
           }
           rust_print_arguments(buf, args)
@@ -523,7 +539,13 @@ pub fn rust_print_expr(
       buf.write_string("::")
       buf.write_string(method_name.name)
     }
-    DotApply(self~, method_name={name:"replace", ..}, args~, return_self=false, ..) if args.length() == 2 => {
+    DotApply(
+      self~,
+      method_name={ name: "replace", .. },
+      args~,
+      return_self=false,
+      ..
+    ) if args.length() == 2 => {
       rust_print_expr(buf, self)
       buf.write_string(".replacen(")
       rust_print_arguments(buf, args)
@@ -540,12 +562,27 @@ pub fn rust_print_expr(
       rust_print_expr(buf, self)
       buf.write_string(" as i32)")
     }
+    DotApply(
+      self=DotApply(method_name={ name: "cloned", .. }, ..) as receiver,
+      method_name={ name: "map", .. },
+      args~,
+      ..
+    ) => {
+      rust_print_expr(buf, receiver)
+      buf.write_string(".map(")
+      rust_print_arguments(buf, args)
+      buf.write_char(')')
+    }
     DotApply(self~, method_name~, args~, return_self~, ..) => {
       rust_print_expr(buf, self)
       buf.write_char('.')
       let mapped = if is_split_iterator(self) &&
-        ["filter","map","collect"].contains(method_name.name) {
-        if method_name.name == "collect" { "collect::<Vec<_>>" } else { method_name.name }
+        ["filter", "map", "collect"].contains(method_name.name) {
+        if method_name.name == "collect" {
+          "collect::<Vec<_>>"
+        } else {
+          method_name.name
+        }
       } else {
         rust_lookup_method(method_name.name)
       }
@@ -729,7 +766,6 @@ pub fn rust_print_expr(
       rust_print_indent(buf, indent)
       rust_print_expr(buf, body, indent~)
     }
-
     Defer(expr~, body~, ..) => {
       let cleanup = StringBuilder::StringBuilder()
       rust_print_expr(cleanup, expr, indent~)
@@ -1008,8 +1044,9 @@ fn rust_print_closure_params(
 ///|
 fn is_split_iterator(expr : @syntax.Expr) -> Bool {
   match expr {
-    DotApply(method_name={name:"split",..}, ..) => true
-    DotApply(self~,method_name={name:"filter" | "map",..}, ..) => is_split_iterator(self)
+    DotApply(method_name={ name: "split", .. }, ..) => true
+    DotApply(self~, method_name={ name: "filter" | "map", .. }, ..) =>
+      is_split_iterator(self)
     _ => false
   }
 }

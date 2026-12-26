@@ -155,6 +155,7 @@ pub fn rust_lookup_type(name : String) -> String {
   match name {
     // Primitives
     "Int" => "i32"
+    "Int32" => "i32"
     "UInt" => "u32"
     "Int64" => "i64"
     "UInt64" => "u64"
