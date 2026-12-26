@@ -206,3 +206,27 @@ test "string and array parameters use distinct iteration protocols" {
   assert_true(output.contains("for c in s.chars()"))
   assert_true(output.contains("for n in xs {"))
 }
+
+///|
+test "project rejects reordered labels and unsafe loop exits with original source" {
+  for source in [
+    "fn named() { call(second=2, first=1) }",
+    "fn stepped() { for i = 0; i < 10; i = i + 1 { continue } }",
+    "fn stopped() { while true { break } nobreak { println(1) } }",
+  ] {
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+    assert_eq(diagnostics.length(), 0, msg=source)
+    let rust = @mbt2rs.to_rust_project(items, source)
+    assert_true(rust.contains("compile_error!("), msg=rust)
+    assert_true(rust.contains(source), msg=rust)
+  }
+}
+
+///|
+test "length of a non-BMP literal counts UTF-16 code units" {
+  let source = "fn size() -> Int { \"🌊\".length() }"
+  let (items, errors) = @moonbitlang/parser.parse_string(source)
+  assert_eq(errors.length(), 0)
+  let rust = @mbt2rs.to_rust_project(items, source)
+  assert_true(rust.contains("encode_utf16().count()"),msg=rust)
+}

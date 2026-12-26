@@ -879,9 +879,9 @@ pub fn to_rust_project(impls : @syntax.Impls, source : String) -> String {
     out.write_string(
       "// MoonBit declaration \{index}, line \{loc.start.lnum}\n",
     )
-    if preview.contains("\u0000") || preview.is_empty() {
+    if project_rejects(item) || preview.contains("\u0000") || preview.is_empty() {
       let start = source.offset_of_nth_char(loc.start.cnum).unwrap()
-      let end = source.offset_of_nth_char(loc.end.cnum).unwrap()
+      let end = source.offset_of_nth_char(loc.end.cnum).unwrap_or(source.length())
       let original = source[start:end].to_owned()
       let mut hashes = "#"
       while original.contains("\"\{hashes}") {

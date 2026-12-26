@@ -191,27 +191,19 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       If(cond~, ifso=owned, ifnot=other, loc~)
     }
     DotApply(
-      self=Ident(id={ name: Ident(name~), .. }, ..) as input,
+      self=input,
       method_name={ name: "length", .. },
       args~,
       return_self=false,
-      loc~,
-    ) if self.strings.contains(name) && args.is_empty() => {
-      let units = @syntax.Expr::DotApply(
-        self=input,
-        method_name={ name: "encode_utf16", loc, },
-        args~,
-        return_self=false,
-        loc~,
-      )
-      DotApply(
-        self=units,
-        method_name={ name: "count", loc, },
-        args~,
-        return_self=false,
-        loc~,
-      )
-    }
+      ..
+    ) if args.is_empty() &&
+      (
+        input is Constant(c=String(_), ..) ||
+        (
+          input is Ident(id={ name: Ident(name~), .. }, ..) &&
+          self.strings.contains(name)
+        )
+      ) => rust_method(rust_method(input, "encode_utf16", []), "count", [])
     ArrayGetSlice(
       array=Ident(id={ name: Ident(name~), .. }, ..) as input,
       start_index~,
@@ -493,4 +485,72 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Type(self, ty) {
     }
     _ => mapped
   }
+}
+
+///|
+/// The syntax-only printer appends the update after the loop body and the
+/// nobreak value after the loop. A jump can skip or wrongly enter that code.
+priv struct ProjectAudit {
+  mut reject : Bool
+  mut breaks : Int32
+  mut continues : Int32
+}
+
+///|
+impl @syntax.IterVisitor for ProjectAudit with fn visit_Expr(self, expr) {
+  let before_break = self.breaks
+  let before_continue = self.continues
+  @syntax.IterVisitor::visit_Expr(@syntax.IterVisitor::base(self), expr)
+  match expr {
+    Break(label~, ..) => {
+      self.breaks += 1
+      if label is Some(_) {
+        self.reject = true
+      }
+    }
+    Continue(..) => self.continues += 1
+    For(continue_block~, for_else~, where_clause~, label~, ..) =>
+      if (!continue_block.is_empty() && self.continues > before_continue) ||
+        (for_else is Some(_) && self.breaks > before_break) ||
+        where_clause is Some(_) ||
+        label is Some(_) {
+        self.reject = true
+      }
+    ForEach(init~, continue_block~, else_block~, where_clause~, label~, ..) =>
+      if !init.is_empty() ||
+        !continue_block.is_empty() ||
+        (else_block is Some(_) && self.breaks > before_break) ||
+        where_clause is Some(_) ||
+        label is Some(_) {
+        self.reject = true
+      }
+    While(while_else~, label~, ..) =>
+      if label is Some(_) ||
+        (while_else is Some(_) && self.breaks > before_break) {
+        self.reject = true
+      }
+    DotApply(
+      method_name={ name: "replace", .. },
+      args=More(
+        { kind: Labelled({ name: "old", .. }), .. },
+        tail=More({ kind: Labelled({ name: "new", .. }), .. }, tail=Empty),
+      ),
+      return_self=false,
+      ..
+    ) => ()
+    Apply(args~, ..) | DotApply(args~, ..) =>
+      for arg in args {
+        if !(arg.kind is Positional) {
+          self.reject = true
+        }
+      }
+    _ => ()
+  }
+}
+
+///|
+fn project_rejects(item : @syntax.Impl) -> Bool {
+  let audit = ProjectAudit::{ reject: false, breaks: 0, continues: 0, }
+  @syntax.IterVisitor::visit_Impl(audit, item)
+  audit.reject
 }
