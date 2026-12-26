@@ -1,6 +1,6 @@
 ///|
 /// Print a pattern as Rust.
-fn rust_print_pattern(buf : StringBuilder, pat : @syntax.Pattern) -> Unit {
+fn rust_print_pattern(buf : RustWriter, pat : @syntax.Pattern) -> Unit {
   match pat {
     Alias(pat~, alias_~, ..) => {
       buf.write_string(alias_.name)
@@ -148,7 +148,7 @@ fn rust_print_pattern(buf : StringBuilder, pat : @syntax.Pattern) -> Unit {
 
 ///|
 fn rust_print_array_patterns(
-  buf : StringBuilder,
+  buf : RustWriter,
   pats : @syntax.ArrayPatterns,
 ) -> Unit {
   match pats {
@@ -218,7 +218,7 @@ fn rust_print_array_patterns(
 
 ///|
 fn rust_print_constr_pat_args(
-  buf : StringBuilder,
+  buf : RustWriter,
   args : @list.List[@syntax.ConstrPatArg],
 ) -> Unit {
   let mut first = true
@@ -233,7 +233,7 @@ fn rust_print_constr_pat_args(
 
 ///|
 fn rust_print_constr_pat_args_struct(
-  buf : StringBuilder,
+  buf : RustWriter,
   args : @list.List[@syntax.ConstrPatArg],
 ) -> Unit {
   let mut first = true
@@ -261,7 +261,7 @@ fn rust_print_constr_pat_args_struct(
 }
 
 ///|
-fn rust_print_constructor(buf : StringBuilder, c : @syntax.Constructor) -> Unit {
+fn rust_print_constructor(buf : RustWriter, c : @syntax.Constructor) -> Unit {
   match c.extra_info {
     TypeName(tn) | TypeNameWithConstrPackage(type_name=tn, ..) => {
       rust_print_type_name(buf, tn)

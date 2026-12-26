@@ -308,3 +308,25 @@ test "nested payload mutability and generic constraints cannot disappear" {
     assert_true(@mbt2rs.to_rust(items).contains("compile_error!("), msg=input)
   }
 }
+
+///|
+test "byte conversion and local collection returns provide concrete widths" {
+  let input = "fn data() -> Array[Int] { [1] }\nfn value(b : Byte) -> Int { let n = b.to_int(); let cells = data(); n - cells.length() }"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(input)
+  assert_eq(diagnostics.length(), 0)
+  let result = @mbt2rs.to_rust_project(items, input)
+  assert_true(result.contains("i32::wrapping_sub"), msg=result)
+}
+
+///|
+test "a string search binds a UTF16 index only inside its successful arm" {
+  let input = "fn index(s : String) -> Int { if s[1:].find(\"a\") is Some(n) { n + 1 } else { 0 } }"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(input)
+  assert_eq(diagnostics.length(), 0)
+  let result = @mbt2rs.to_rust_project(items, input)
+  assert_true(
+    result.contains("i32::wrapping_add(n, 1)") &&
+    result.contains("mbt_string_find("),
+    msg=result,
+  )
+}

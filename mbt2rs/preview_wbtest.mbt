@@ -1,7 +1,7 @@
 ///|
 /// Exact syntax snapshots of the former preview are retained as private tests.
 fn preview_rust(impls : @syntax.Impls) -> String {
-  let buf = StringBuilder::StringBuilder()
+  let buf = RustWriter::new()
   for impl_ in impls {
     rust_print_impl(buf, impl_)
     buf.write_char('\n')

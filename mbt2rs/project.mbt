@@ -96,6 +96,77 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       loc~,
     )
   }
+  // A slice of a known string returns a code-unit offset. Limit this
+  // fact to the success arm, since another arm may reuse the same name.
+  if expr
+    is If(
+      cond=Infix(
+        op={ name: Ident(name="&&"), .. },
+        lhs~,
+        rhs=Is(expr=value, pat~, loc=cond_loc),
+        ..
+      ),
+      ifso~,
+      ifnot~,
+      loc~,
+    ) &&
+    self.is_string_search(value) &&
+    search_binder(pat) is Some(name) {
+    let check = @syntax.MapVisitor::visit_Expr(self, lhs)
+    let input = @syntax.MapVisitor::visit_Expr(self, value)
+    let yes = self.with_index(name, ifso)
+    let otherwise = ifnot.map(fn(other) {
+      @syntax.MapVisitor::visit_Expr(self, other)
+    })
+    let arm = @syntax.Expr::If(
+      cond=Is(expr=input, pat~, loc=cond_loc),
+      ifso=yes,
+      ifnot=otherwise,
+      loc~,
+    )
+    return If(cond=check, ifso=arm, ifnot=otherwise, loc~)
+  }
+  if expr is If(cond=Is(expr=value, pat~, loc=cond_loc), ifso~, ifnot~, loc~) &&
+    self.is_string_search(value) &&
+    search_binder(pat) is Some(name) {
+    let input = @syntax.MapVisitor::visit_Expr(self, value)
+    let yes = self.with_index(name, ifso)
+    let no = ifnot.map(fn(other) { @syntax.MapVisitor::visit_Expr(self, other) })
+    return If(cond=Is(expr=input, pat~, loc=cond_loc), ifso=yes, ifnot=no, loc~)
+  }
+  if expr is Match(expr=value, cases~, match_loc~, loc~) &&
+    self.is_string_search(value) {
+    let input = @syntax.MapVisitor::visit_Expr(self, value)
+    let arms = cases.map(fn(arm) {
+      if search_binder(arm.pattern) is Some(name) {
+        { ..arm, body: self.with_index(name, arm.body), }
+      } else {
+        { ..arm, body: @syntax.MapVisitor::visit_Expr(self, arm.body), }
+      }
+    })
+    return Match(expr=input, cases=arms, match_loc~, loc~)
+  }
+  if self.is_string_search(expr) &&
+    expr is DotApply(self=receiver, args=More(arg, tail=Empty), loc~, ..) {
+    self.slice_used.val = true
+    let value = @syntax.MapVisitor::visit_Expr(self, receiver)
+    let needle = @syntax.MapVisitor::visit_Expr(self, arg.value)
+    return Apply(
+      func=Ident(id={ name: Ident(name="mbt_string_find"), loc, }, loc~),
+      args=@list.List([
+        { kind: Positional, value: rust_method(value, "as_str", []), },
+        {
+          kind: Positional,
+          value: if needle is Constant(c=String(_), ..) {
+            needle
+          } else {
+            rust_method(needle, "as_str", [])
+          },
+        },
+      ]),
+      loc~,
+    )
+  }
   let char_depth = self.char_vectors.length()
   if expr
     is Let(
@@ -126,6 +197,15 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       | DotApply(method_name={ name: "collect", .. }, ..),
       ..
     ) {
+    self.collections.push(binder.name)
+  }
+  if expr
+    is Let(
+      pattern=Var(binder),
+      expr=Apply(func=Ident(id={ name: Ident(name~), .. }, ..), ..),
+      ..
+    ) &&
+    self.context.collection_funcs.contains(name) {
     self.collections.push(binder.name)
   }
   let string_depth = self.strings.length()
@@ -798,6 +878,7 @@ priv struct ProjectContext {
   clock_used : Ref[Bool]
   map_used : Ref[Bool]
   shared_records : Array[String]
+  collection_funcs : Array[String]
   string_funcs : Array[String]
   string_fields : Map[(String, String), Bool]
   owned_fields : Map[(String, String), Bool]
@@ -811,6 +892,7 @@ priv struct ProjectContext {
 fn project_context(impls : @syntax.Impls) -> ProjectContext {
   let records = []
   let shared_records = []
+  let collection_funcs = []
   let string_funcs = []
   let string_fields : Map[(String, String), Bool] = Map([])
   let owned_fields : Map[(String, String), Bool] = Map([])
@@ -821,6 +903,11 @@ fn project_context(impls : @syntax.Impls) -> ProjectContext {
       fun_decl.return_type is Some(Name(constr_id~, ..)) &&
       constr_id.id is Ident(name="String") {
       string_funcs.push(fun_decl.name.name)
+    }
+    if item is TopFuncDef(fun_decl~, ..) &&
+      fun_decl.return_type is Some(Name(constr_id~, ..)) &&
+      constr_id.id is Ident(name="Array" | "ArrayView" | "Bytes" | "BytesView") {
+      collection_funcs.push(fun_decl.name.name)
     }
     if item is TopFuncDef(fun_decl~, ..) && fun_decl.decl_params is Some(params) {
       function_params[fun_decl.name.name] = params
@@ -877,6 +964,7 @@ fn project_context(impls : @syntax.Impls) -> ProjectContext {
     map_used: Ref(false),
     owned_fields,
     string_fields,
+    collection_funcs,
     string_funcs,
     function_params,
   }
@@ -1055,12 +1143,37 @@ fn ProjectLowering::integer_width(
   e : @syntax.Expr,
 ) -> String? {
   match e {
-    DotApply(method_name={ name: "$i32", .. }, ..) => Some("i32")
+    DotApply(method_name={ name: "$i32" | "to_int", .. }, args=Empty, ..) =>
+      Some("i32")
     DotApply(
       method_name={ name: "unwrap_or", .. },
       args=More(arg, tail=Empty),
       ..
     ) => self.integer_width(arg.value)
+    DotApply(
+      self=Ident(id={ name: Ident(name~), .. }, ..),
+      method_name={ name: "length", .. },
+      args=Empty,
+      ..
+    ) if self.strings.contains(name) || self.collections.contains(name) =>
+      Some("i32")
+    If(cond=Is(expr=value, pat~, ..), ifso~, ifnot=Some(other), ..) if self.is_string_search(
+        value,
+      ) &&
+      search_binder(pat) is Some(name) &&
+      self.integer_width(other) == Some("i32") =>
+      self.integer_width(self.with_index(name, ifso))
+    Match(expr=value, cases~, ..) if self.is_string_search(value) &&
+      !cases.is_empty() &&
+      cases
+      .iter()
+      .all(fn(arm) {
+        if search_binder(arm.pattern) is Some(name) {
+          self.integer_width(self.with_index(name, arm.body)) == Some("i32")
+        } else {
+          self.integer_width(arm.body) == Some("i32")
+        }
+      }) => Some("i32")
     Constant(c=Int(_), ..) => Some("i32")
     Constant(c=UInt(_), ..) => Some("u32")
     Constant(c=Int64(_), ..) => Some("i64")
@@ -1086,4 +1199,55 @@ fn ProjectLowering::integer_width(
     ) if ["i32", "i64", "u32", "u64"].contains(pkg) => Some(pkg)
     _ => None
   }
+}
+
+///|
+fn ProjectLowering::is_string_search(
+  self : ProjectLowering,
+  e : @syntax.Expr,
+) -> Bool {
+  guard e
+    is DotApply(
+      self=input,
+      method_name={ name: "find", .. },
+      args=More({ kind: Positional, .. }, tail=Empty),
+      return_self=false,
+      ..
+    ) else {
+    return false
+  }
+  match input {
+    Ident(id={ name: Ident(name~), .. }, ..)
+    | ArrayGetSlice(array=Ident(id={ name: Ident(name~), .. }, ..), ..) =>
+      self.strings.contains(name)
+    _ => false
+  }
+}
+
+///|
+fn search_binder(pattern : @syntax.Pattern) -> String? {
+  match pattern {
+    Constr(
+      constr={ name: { name: "Some", .. }, .. },
+      args=Some(More({ pat: Var(b), .. }, tail=Empty)),
+      ..
+    ) => Some(b.name)
+    _ => None
+  }
+}
+
+///|
+fn ProjectLowering::with_index(
+  self : ProjectLowering,
+  name : String,
+  body : @syntax.Expr,
+) -> @syntax.Expr {
+  let old = self.records.get(name)
+  self.records[name] = "Int"
+  let result = @syntax.MapVisitor::visit_Expr(self, body)
+  match old {
+    None => self.records.remove(name)
+    Some(ty) => self.records[name] = ty
+  }
+  result
 }

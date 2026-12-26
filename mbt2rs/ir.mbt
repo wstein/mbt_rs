@@ -89,7 +89,7 @@ fn plan_control(expr : @syntax.Expr) -> ControlIR {
 
 ///|
 fn render_control(
-  buf : StringBuilder,
+  buf : RustWriter,
   control : ControlIR,
   indent : Int32,
 ) -> Unit {

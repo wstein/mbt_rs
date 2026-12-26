@@ -1,10 +1,13 @@
 ///|
 /// Print an expression as Rust.
 fn rust_print_expr(
-  buf : StringBuilder,
+  buf : RustWriter,
   expr : @syntax.Expr,
   indent~ : Int32 = 0,
 ) -> Unit {
+  if buf.source is Some(_) {
+    buf.before(expr.loc().start.cnum, indent)
+  }
   match expr {
     // Literals
     Constant(c~, ..) => rust_print_constant(buf, c)
@@ -248,9 +251,13 @@ fn rust_print_expr(
     Defer(expr=DotApply(method_name={ name: "$receiver", .. }, ..), ..) =>
       render_control(buf, plan_control(expr), indent)
     Defer(expr~, body~, ..) => {
-      let cleanup = StringBuilder::StringBuilder()
+      let cleanup = RustWriter::new()
       rust_print_expr(cleanup, expr, indent~)
-      rust_todo(buf, "defer expression", hint="Run at scope exit: \{cleanup}")
+      rust_todo(
+        buf,
+        "defer expression",
+        hint="Run at scope exit: \{cleanup.to_string()}",
+      )
       buf.write_char('\n')
       rust_print_indent(buf, indent)
       rust_print_expr(buf, body, indent~)
@@ -350,8 +357,7 @@ fn rust_print_expr(
       }
       buf.write_string(" = ")
       rust_print_expr(buf, expr, indent~)
-      buf.write_string(";\n")
-      rust_print_indent(buf, indent)
+      buf.statement_end(body.loc().start.cnum, indent)
       rust_print_expr(buf, body, indent~)
     }
     LetMut(binder~, ty~, expr~, body~, ..) => {
@@ -366,8 +372,10 @@ fn rust_print_expr(
       }
       buf.write_string(" = ")
       rust_print_expr(buf, expr)
-      buf.write_string(";\n")
-      rust_print_indent(buf, indent)
+      if expr is Constant(c=String(_), ..) {
+        buf.write_string(".to_owned()")
+      }
+      buf.statement_end(body.loc().start.cnum, indent)
       rust_print_expr(buf, body, indent~)
     }
     LetFn(name~, func~, body~, ..) => {
@@ -583,6 +591,18 @@ fn rust_print_expr(
       rust_print_expr(buf, self)
       buf.write_char('?')
     }
+    DotApply(
+      self~,
+      method_name={ name: "write_string", .. },
+      args=More({ kind: Positional, value, }, tail=Empty),
+      return_self=false,
+      ..
+    ) => {
+      rust_print_expr(buf, self)
+      buf.write_string(".push_str(&(")
+      rust_print_expr(buf, value)
+      buf.write_string("))")
+    }
     DotApply(self~, method_name~, args~, return_self~, ..) => {
       rust_print_expr(buf, self)
       buf.write_char('.')
@@ -641,6 +661,9 @@ fn rust_print_expr(
         None => buf.write_string(" = ")
       }
       rust_print_expr(buf, expr)
+      if expr is Constant(c=String(_), ..) {
+        buf.write_string(".to_owned()")
+      }
     }
 
     // Type constraints
@@ -817,19 +840,19 @@ fn rust_print_expr(
     // String interpolation
     Interp(elems~, ..) => {
       buf.write_string("format!(\"")
-      let args : Array[StringBuilder] = []
+      let args : Array[RustWriter] = []
       for e in elems {
         match e {
           Literal(repr~, ..) => buf.write_string(repr)
           Expr(expr~, ..) => {
             buf.write_string("{}")
-            let arg_buf = StringBuilder::StringBuilder()
+            let arg_buf = RustWriter::new()
             rust_print_expr(arg_buf, expr)
             args.push(arg_buf)
           }
           Source(src) => {
             buf.write_string("{}")
-            let arg_buf = StringBuilder::StringBuilder()
+            let arg_buf = RustWriter::new()
             if interpolation_expr(src.source) is Some(expr) {
               rust_print_expr(arg_buf, expr)
             } else {
@@ -864,13 +887,13 @@ fn rust_print_expr(
           Interp(interp_elems) => {
             // Lines with interpolation become format!()
             buf.write_string("&format!(\"")
-            let args : Array[StringBuilder] = []
+            let args : Array[RustWriter] = []
             for ie in interp_elems {
               match ie {
                 Literal(repr~, ..) => buf.write_string(repr)
                 Expr(expr~, ..) => {
                   buf.write_string("{}")
-                  let arg_buf = StringBuilder::StringBuilder()
+                  let arg_buf = RustWriter::new()
                   rust_print_expr(arg_buf, expr)
                   args.push(arg_buf)
                 }
@@ -922,9 +945,9 @@ fn rust_print_expr(
       buf.write_string(" }")
     }
     ErrDefer(expr~, body~, ..) => {
-      let cleanup = StringBuilder::StringBuilder()
+      let cleanup = RustWriter::new()
       rust_print_expr(cleanup, expr, indent~)
-      rust_todo(buf, "error defer", hint="Run on error: \{cleanup}")
+      rust_todo(buf, "error defer", hint="Run on error: \{cleanup.to_string()}")
       buf.write_char('\n')
       rust_print_indent(buf, indent)
       rust_print_expr(buf, body, indent~)
@@ -949,7 +972,7 @@ fn rust_print_expr(
 }
 
 ///|
-fn rust_print_var(buf : StringBuilder, v : @syntax.Var) -> Unit {
+fn rust_print_var(buf : RustWriter, v : @syntax.Var) -> Unit {
   match v.name {
     Ident(name~) => buf.write_string(name)
     Dot(pkg~, id~) => {
@@ -962,7 +985,7 @@ fn rust_print_var(buf : StringBuilder, v : @syntax.Var) -> Unit {
 
 ///|
 fn rust_print_arguments(
-  buf : StringBuilder,
+  buf : RustWriter,
   args : @list.List[@syntax.Argument],
 ) -> Unit {
   let mut first = true
@@ -989,7 +1012,7 @@ fn rust_print_arguments(
 
 ///|
 fn rust_print_closure_params(
-  buf : StringBuilder,
+  buf : RustWriter,
   params : @list.List[@syntax.Parameter],
 ) -> Unit {
   let mut first = true
@@ -1048,7 +1071,7 @@ fn is_split_iterator(expr : @syntax.Expr) -> Bool {
 /// A matches! invocation discards every binder at the end of the macro.
 /// In a condition Rust 2024 let chains extend each binding over the remaining
 /// conjuncts and the consequent. Keep disjunctions inside expressions.
-fn rust_print_condition(buf : StringBuilder, expr : @syntax.Expr) -> Unit {
+fn rust_print_condition(buf : RustWriter, expr : @syntax.Expr) -> Unit {
   match expr {
     Infix(op={ name: Ident(name="&&"), .. }, lhs~, rhs~, ..) => {
       rust_print_condition(buf, lhs)

@@ -84,3 +84,18 @@ test "a rejected source span keeps exact bytes and does not eat the next declara
   assert_true(output.contains("fn after() -> i32"), msg=output)
   assert_eq(output.split("compile_error!(").count(), 2)
 }
+
+///|
+test "source notes follow their statements exactly once" {
+  let input = "/// 🐳 docs\r\nfn sum() -> Int {\n  // first\n  let x = 1 // value\n  // next\n  x\n} // end"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(input)
+  assert_eq(diagnostics.length(), 0)
+  let result = to_rust_project(items, input)
+  for piece in ["/// 🐳 docs", "// first", "// value", "// next", "// end"] {
+    assert_eq(result.split(piece).count(), 2, msg=result)
+  }
+  assert_true(
+    result.contains("// first\n    let x = 1; // value\n    // next\n    x"),
+    msg=result,
+  )
+}

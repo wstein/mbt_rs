@@ -20,7 +20,7 @@ fn rust_map_type_name(name : String) -> String {
 
 ///|
 /// Print a type expression as Rust.
-fn rust_print_type(buf : StringBuilder, ty : @syntax.Type) -> Unit {
+fn rust_print_type(buf : RustWriter, ty : @syntax.Type) -> Unit {
   match ty {
     Any(..) => buf.write_char('_')
     Arrow(args~, res~, err~, ..) => {
@@ -70,7 +70,7 @@ fn rust_print_type(buf : StringBuilder, ty : @syntax.Type) -> Unit {
 
 ///|
 fn rust_print_type_list(
-  buf : StringBuilder,
+  buf : RustWriter,
   tys : @list.List[@syntax.Type],
 ) -> Unit {
   let mut first = true
@@ -84,12 +84,12 @@ fn rust_print_type_list(
 }
 
 ///|
-fn rust_print_constr_id(buf : StringBuilder, id : @syntax.ConstrId) -> Unit {
+fn rust_print_constr_id(buf : RustWriter, id : @syntax.ConstrId) -> Unit {
   rust_print_long_ident(buf, id.id)
 }
 
 ///|
-fn rust_print_long_ident(buf : StringBuilder, id : @syntax.LongIdent) -> Unit {
+fn rust_print_long_ident(buf : RustWriter, id : @syntax.LongIdent) -> Unit {
   match id {
     Ident(name~) => buf.write_string(rust_map_type_name(name))
     Dot(pkg~, id~) => {
@@ -101,7 +101,7 @@ fn rust_print_long_ident(buf : StringBuilder, id : @syntax.LongIdent) -> Unit {
 }
 
 ///|
-fn rust_print_type_name(buf : StringBuilder, tn : @syntax.TypeName) -> Unit {
+fn rust_print_type_name(buf : RustWriter, tn : @syntax.TypeName) -> Unit {
   if tn.is_object {
     buf.write_string("dyn ")
   }

@@ -1,6 +1,6 @@
 ///|
 /// Print indentation (4 spaces per level, Rust convention).
-fn rust_print_indent(buf : StringBuilder, indent : Int32) -> Unit {
+fn rust_print_indent(buf : RustWriter, indent : Int32) -> Unit {
   for _ in 0..<indent {
     buf.write_string("    ")
   }
@@ -9,7 +9,7 @@ fn rust_print_indent(buf : StringBuilder, indent : Int32) -> Unit {
 ///|
 /// Emit a TODO comment for unsupported features with reason and fix hint.
 fn rust_todo(
-  buf : StringBuilder,
+  buf : RustWriter,
   feature : String,
   reason~ : String = "",
   hint~ : String = "",
@@ -34,13 +34,13 @@ fn rust_todo(
 /// Both entry points share the same gate. An AST without original text
 /// can still be translated, but cannot supply the rejected source spelling.
 pub fn to_rust(impls : @syntax.Impls, source? : String) -> String {
-  publish_project(impls,source,[])
+  publish_project(impls, source, [])
 }
 
 ///|
 /// Print a single top-level implementation as Rust.
 fn rust_print_impl(
-  buf : StringBuilder,
+  buf : RustWriter,
   impl_ : @syntax.Impl,
   project~ : Bool = false,
   shared~ : Array[String] = [],
@@ -53,7 +53,13 @@ fn rust_print_impl(
         buf.write_string(" {\n")
         rust_print_indent(buf, 1)
       }
-      rust_print_fun_decl(buf, fun_decl, project~, shared~, mutable_receiver=project && rust_body_has_mutation(decl_body))
+      rust_print_fun_decl(
+        buf,
+        fun_decl,
+        project~,
+        shared~,
+        mutable_receiver=project && rust_body_has_mutation(decl_body),
+      )
       rust_print_decl_body(
         buf,
         decl_body,
@@ -315,7 +321,7 @@ fn rust_path_segment(name : String) -> String {
 
 ///|
 fn rust_print_fun_decl(
-  buf : StringBuilder,
+  buf : RustWriter,
   decl : @syntax.FunDecl,
   mutable_receiver~ : Bool = false,
   project~ : Bool = false,
@@ -386,7 +392,7 @@ fn rust_print_fun_decl(
 
 ///|
 fn rust_print_decl_body(
-  buf : StringBuilder,
+  buf : RustWriter,
   body : @syntax.DeclBody,
   result~ : @syntax.Type? = None,
   defaults~ : @list.List[@syntax.Parameter]? = None,
@@ -438,7 +444,7 @@ fn rust_map_derive_trait(name : String) -> String {
 
 ///|
 fn rust_print_derive(
-  buf : StringBuilder,
+  buf : RustWriter,
   deriving : @list.List[@syntax.DerivingDirective],
 ) -> Unit {
   if !deriving.is_empty() {
@@ -461,7 +467,7 @@ fn rust_print_derive(
 }
 
 ///|
-fn rust_print_type_decl(buf : StringBuilder, decl : @syntax.TypeDecl) -> Unit {
+fn rust_print_type_decl(buf : RustWriter, decl : @syntax.TypeDecl) -> Unit {
   rust_print_derive(buf, decl.deriving)
   match decl.components {
     Variant(constrs) => {
@@ -590,7 +596,7 @@ fn rust_print_type_decl(buf : StringBuilder, decl : @syntax.TypeDecl) -> Unit {
 }
 
 ///|
-fn rust_print_trait_decl(buf : StringBuilder, decl : @syntax.TraitDecl) -> Unit {
+fn rust_print_trait_decl(buf : RustWriter, decl : @syntax.TraitDecl) -> Unit {
   rust_print_visibility(buf, decl.vis)
   buf.write_string("trait ")
   buf.write_string(decl.name.name)
@@ -646,7 +652,7 @@ fn rust_print_trait_decl(buf : StringBuilder, decl : @syntax.TraitDecl) -> Unit 
 }
 
 ///|
-fn rust_print_visibility(buf : StringBuilder, vis : @syntax.Visibility) -> Unit {
+fn rust_print_visibility(buf : RustWriter, vis : @syntax.Visibility) -> Unit {
   match vis {
     Default => ()
     Pub(attr~, ..) =>
@@ -665,7 +671,10 @@ fn rust_print_visibility(buf : StringBuilder, vis : @syntax.Visibility) -> Unit 
 
 ///|
 /// Print MoonBit doc string as Rust doc comment.
-fn rust_print_doc_string(buf : StringBuilder, doc : @syntax.DocString) -> Unit {
+fn rust_print_doc_string(buf : RustWriter, doc : @syntax.DocString) -> Unit {
+  if buf.source is Some(_) {
+    return
+  }
   for line in doc.content {
     buf.write_string("///")
     buf.write_string(line)
@@ -675,7 +684,7 @@ fn rust_print_doc_string(buf : StringBuilder, doc : @syntax.DocString) -> Unit {
 
 ///|
 fn rust_print_quantifiers(
-  buf : StringBuilder,
+  buf : RustWriter,
   quantifiers : @list.List[@syntax.TypeVarBinder],
 ) -> Unit {
   if !quantifiers.is_empty() {
@@ -705,7 +714,7 @@ fn rust_print_quantifiers(
 
 ///|
 fn rust_print_type_params(
-  buf : StringBuilder,
+  buf : RustWriter,
   params : @list.List[@syntax.TypeDeclBinder],
 ) -> Unit {
   if !params.is_empty() {
@@ -727,7 +736,7 @@ fn rust_print_type_params(
 
 ///|
 fn rust_print_constr_params(
-  buf : StringBuilder,
+  buf : RustWriter,
   params : @list.List[@syntax.ConstrParam],
 ) -> Unit {
   let mut first = true
@@ -749,7 +758,7 @@ fn rust_print_constr_params(
 
 ///|
 fn rust_print_parameters(
-  buf : StringBuilder,
+  buf : RustWriter,
   params : @list.List[@syntax.Parameter],
   receiver~ : Bool = false,
   mutable_receiver~ : Bool = false,
@@ -832,7 +841,7 @@ fn rust_print_parameters(
 
 ///|
 fn rust_print_rust_attrs(
-  buf : StringBuilder,
+  buf : RustWriter,
   attrs : @list.List[@attribute.Attribute],
 ) -> Unit {
   for attr in attrs {
@@ -851,14 +860,18 @@ pub fn to_rust_project(
   source : String,
   interfaces~ : Array[@syntax.Impls] = [],
 ) -> String {
-  publish_project(impls,Some(source),interfaces)
+  publish_project(impls, Some(source), interfaces)
 }
 
 ///|
-fn publish_project(impls : @syntax.Impls, source : String?, interfaces : Array[@syntax.Impls]) -> String {
+fn publish_project(
+  impls : @syntax.Impls,
+  source : String?,
+  interfaces : Array[@syntax.Impls],
+) -> String {
   let document = match source {
     Some(text) => {
-      guard read_source(text,impls) is Some(doc) else {
+      guard read_source(text, impls) is Some(doc) else {
         return rejected_source(text)
       }
       Some(doc)
@@ -866,6 +879,7 @@ fn publish_project(impls : @syntax.Impls, source : String?, interfaces : Array[@
     None => None
   }
   let out = StringBuilder::StringBuilder()
+  let notes = physical_notes(document)
   let mut index = 0
   let mut emitted_slice = false
   let mut emitted_map = false
@@ -877,11 +891,15 @@ fn publish_project(impls : @syntax.Impls, source : String?, interfaces : Array[@
   for parsed in impls {
     index += 1
     let item = match document {
-      Some(doc) => doc.declarations[index-1].item
+      Some(doc) => doc.declarations[index - 1].item
       None => parsed
     }
     let loc = item.loc()
-    let buf = StringBuilder::StringBuilder()
+    let buf = RustWriter::new(source=document.map(fn(_) { notes }))
+    if document is Some(doc) {
+      notes.outside(out, doc.declarations[index - 1].start)
+    }
+    let inside = notes.next
     effects.rejected = false
     let lowered = @syntax.MapVisitor::visit_Impl(
       effects,
@@ -917,27 +935,42 @@ fn publish_project(impls : @syntax.Impls, source : String?, interfaces : Array[@
         #|    let end = if end == usize::MAX { units.len() } else { end };
         #|    String::from_utf16(&units[start..end]).expect("string slice splits a surrogate pair")
         #|}
+        #|fn mbt_string_find(value: &str, needle: &str) -> Option<i32> {
+        #|    value.find(needle).map(|byte| value[..byte].encode_utf16().count() as i32)
+        #|}
       out.write_string(helper)
       out.write_char('\n')
     }
     out.write_string(
       "// MoonBit declaration \{index}, line \{loc.start.lnum}\n",
     )
-    if !audited_source(item) || effects.rejected ||
+    if !audited_source(item) ||
+      effects.rejected ||
       project_rejects(lowered) ||
       preview.contains("\u0000") ||
       preview.is_empty() {
       if document is Some(doc) {
-        let decl=doc.declarations[index-1]
-        out.write_string(rejected_source(doc.span(decl.start,decl.stop)))
+        let decl = doc.declarations[index - 1]
+        notes.next = inside
+        while notes.next < notes.notes.length() &&
+              notes.notes[notes.next].1 < decl.stop {
+          notes.next += 1
+        }
+        out.write_string(rejected_source(doc.span(decl.start, decl.stop)))
       } else {
-        out.write_string("compile_error!(\"untranslated MoonBit: original source unavailable for declaration \{index}\");\n")
+        out.write_string(
+          "compile_error!(\"untranslated MoonBit: original source unavailable for declaration \{index}\");\n",
+        )
       }
     } else {
       out.write_string(preview)
+      if document is Some(doc) {
+        notes.outside(out, doc.declarations[index - 1].stop)
+      }
       out.write_char('\n')
     }
   }
+  notes.outside(out, 2147483647)
   out.to_string()
 }
 

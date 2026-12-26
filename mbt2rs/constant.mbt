@@ -1,6 +1,6 @@
 ///|
 /// Print a constant value as Rust.
-fn rust_print_constant(buf : StringBuilder, c : @syntax.Constant) -> Unit {
+fn rust_print_constant(buf : RustWriter, c : @syntax.Constant) -> Unit {
   match c {
     Bool(b) => buf.write_string(if b { "true" } else { "false" })
     Byte(repr) => {
