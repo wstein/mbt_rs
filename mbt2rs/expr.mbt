@@ -193,6 +193,14 @@ pub fn rust_print_expr(
     If(cond~, ifso~, ifnot~, ..) => {
       buf.write_string("if ")
       match cond {
+        Infix(op={name:Ident(name="&&"),..},lhs=Is(expr~,pat~,..),rhs~,..) => {
+          buf.write_string("let ")
+          rust_print_pattern(buf,pat)
+          buf.write_string(" = ")
+          rust_print_expr(buf,expr)
+          buf.write_string(" && ")
+          rust_print_expr(buf,rhs)
+        }
         Is(expr~, pat~, ..) => {
           buf.write_string("let ")
           rust_print_pattern(buf, pat)

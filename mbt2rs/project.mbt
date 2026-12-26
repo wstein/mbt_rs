@@ -5,6 +5,7 @@ priv struct ProjectLowering {
   strings : Array[String]
   context : ProjectContext
   raising : Bool
+  string_result : Bool
   maps : Array[String]
   records : Map[String, String]
   slice_used : Ref[Bool]
@@ -22,6 +23,15 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
     expr,
   )
   match mapped {
+    Return(return_value=Some(Constant(c=String(_), ..) as value), loc~) if self.string_result &&
+      !self.raising =>
+      Return(return_value=Some(rust_method(value, "to_owned", [])), loc~)
+    ArrayGetSlice(
+      array=Constant(c=String(_), ..) as literal,
+      start_index=None,
+      end_index=None,
+      ..
+    ) => literal
     Apply(
       func=Constr(
         constr={ name: { name: "Map", .. }, extra_info: NoExtraInfo, .. },
@@ -106,15 +116,16 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       let iter = rust_method(rust_method(input, "iter", []), "cloned", [])
       rust_method(iter, "map", args.iter().map(a => a.value).collect())
     }
-    Apply(func=Ident(id={ name: Ident(name~), .. }, ..) as func, args~, loc~) if self.context.function_params.contains(
-        name,
-      ) => {
-      let types = self.context.function_params[name]
+    Apply(func=Ident(id={ name: Ident(name~), .. }, ..) as func, args~, loc~) => {
+      let types = self.context.function_params.get(name).unwrap_or([])
       let mut index = 0
       let lowered = args.map(fn(arg) {
         let i = index
         index += 1
-        if i < types.length() &&
+        if arg.value is Ident(id={ name: Ident(name=param), .. }, ..) &&
+          self.strings.contains(param) {
+          { ..arg, value: rust_method(arg.value, "clone", []), }
+        } else if i < types.length() &&
           types[i] == "String" &&
           arg.value is Constant(c=String(_), ..) {
           { ..arg, value: rust_method(arg.value, "to_owned", []), }
@@ -318,6 +329,14 @@ fn lower_project_item(
     slice_used: context.slice_used,
     context,
     raising,
+    string_result: item
+    is TopFuncDef(
+      fun_decl={
+        return_type: Some(Name(constr_id={ id: Ident(name="String"), .. }, ..)),
+        ..
+      },
+      ..
+    ),
   }
   @syntax.MapVisitor::visit_Impl(visitor, item)
 }
@@ -411,15 +430,17 @@ fn project_context(impls : @syntax.Impls) -> ProjectContext {
 ///|
 /// Wrap the last value of a raising declaration, not a whole block that
 /// contains an early return or a loop.
-fn wrap_success(expr : @syntax.Expr) -> @syntax.Expr {
+fn wrap_tail(expr : @syntax.Expr, raising : Bool) -> @syntax.Expr {
   match expr {
     Let(pattern~, expr~, body~, loc~) =>
-      Let(pattern~, expr~, body=wrap_success(body), loc~)
+      Let(pattern~, expr~, body=wrap_tail(body, raising), loc~)
     LetMut(binder~, ty~, expr~, body~, loc~) =>
-      LetMut(binder~, ty~, expr~, body=wrap_success(body), loc~)
+      LetMut(binder~, ty~, expr~, body=wrap_tail(body, raising), loc~)
     Sequence(exprs~, last_expr~, loc~) =>
-      Sequence(exprs~, last_expr=wrap_success(last_expr), loc~)
+      Sequence(exprs~, last_expr=wrap_tail(last_expr, raising), loc~)
     Raise(..) | Return(..) => expr
+    Constant(c=String(_), ..) if !raising => rust_method(expr, "to_owned", [])
+    _ if !raising => expr
     _ => {
       let loc = expr.loc()
       Apply(
@@ -437,8 +458,8 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_DeclBody(self, body) {
     @syntax.MapVisitor::base(self),
     body,
   )
-  if self.raising && mapped is DeclBody(expr~) {
-    DeclBody(expr=wrap_success(expr))
+  if (self.raising || self.string_result) && mapped is DeclBody(expr~) {
+    DeclBody(expr=wrap_tail(expr, self.raising))
   } else {
     mapped
   }

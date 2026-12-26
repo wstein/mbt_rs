@@ -63,6 +63,7 @@ pub fn rust_lookup_method(method_name : String) -> String {
     "split" => "split"
     "to_lower" => "to_lowercase"
     "to_upper" => "to_uppercase"
+    "has_prefix" => "starts_with"
     "has_suffix" => "ends_with"
     "replace" => "replace"
     // === Bytes ===
@@ -155,6 +156,7 @@ pub fn rust_lookup_type(name : String) -> String {
   match name {
     // Primitives
     "Int" => "i32"
+    "UInt16" => "u16"
     "Int32" => "i32"
     "UInt" => "u32"
     "Int64" => "i64"
