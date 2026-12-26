@@ -107,3 +107,15 @@ fn main() {
 RS
 rustc --edition 2024 -C overflow-checks=yes check.rs -o probe
 ./probe
+cat > answer.mbt <<'MBT'
+suberror Failure { Failed }
+fn attempt() -> Int raise Failure { raise Failed }
+fn answer() -> Int { try attempt() catch { _ => 41 } }
+MBT
+"$tool" project.json
+cat > typed.rs <<'RS'
+include!("rust/src/generated/answer.rs");
+fn main() { assert_eq!(answer(), 41); }
+RS
+rustc --edition 2024 typed.rs -o typed
+./typed

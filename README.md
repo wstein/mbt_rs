@@ -87,9 +87,9 @@ translation. Other declarations are still available for review. The command
 does not supply missing Rust APIs or runtime adapters.
 
 The library uses the same declaration checks. Pass the original source
-to `to_rust(items, source~)` or `to_rust_project(items, source)`. A call to
-`to_rust(items)` without source produces a Rust compile error: an AST
-does not retain all comments and source spellings.
+to `to_rust(items, source~)` or `to_rust_project(items, source)`.
+The AST-only `to_rust(items)` checks the same fields. It identifies
+a rejected declaration by number and states that its source is unavailable.
 
 ### Quality Report
 

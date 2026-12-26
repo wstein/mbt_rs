@@ -31,13 +31,10 @@ fn rust_todo(
 }
 
 ///|
-/// An AST alone cannot carry the physical text of a rejected declaration,
-/// regular comments or exact source boundaries. Supply the original source.
+/// Both entry points share the same gate. An AST without original text
+/// can still be translated, but cannot supply the rejected source spelling.
 pub fn to_rust(impls : @syntax.Impls, source? : String) -> String {
-  match source {
-    Some(text) => to_rust_project(impls,text)
-    None => "compile_error!(\"mbt2rs needs the original MoonBit source; use to_rust(items, source=text) or to_rust_project(items, text)\");\n"
-  }
+  publish_project(impls,source,[])
 }
 
 ///|
@@ -854,6 +851,11 @@ pub fn to_rust_project(
   source : String,
   interfaces~ : Array[@syntax.Impls] = [],
 ) -> String {
+  publish_project(impls,Some(source),interfaces)
+}
+
+///|
+fn publish_project(impls : @syntax.Impls, source : String?, interfaces : Array[@syntax.Impls]) -> String {
   let out = StringBuilder::StringBuilder()
   let mut index = 0
   let mut emitted_slice = false
@@ -912,11 +914,13 @@ pub fn to_rust_project(
       project_rejects(lowered) ||
       preview.contains("\u0000") ||
       preview.is_empty() {
-      let start = source.offset_of_nth_char(loc.start.cnum).unwrap()
-      let end = source
-        .offset_of_nth_char(loc.end.cnum)
-        .unwrap_or(source.length())
-      let original = source[start:end].to_owned()
+      guard source is Some(text) else {
+        out.write_string("compile_error!(\"untranslated MoonBit: original source unavailable for declaration \{index}\");\n")
+        continue
+      }
+      let start = text.offset_of_nth_char(loc.start.cnum).unwrap_or(0)
+      let end = text.offset_of_nth_char(loc.end.cnum).unwrap_or(text.length())
+      let original = text[start:end].to_owned()
       let mut hashes = "#"
       while original.contains("\"\{hashes}") {
         hashes += "#"

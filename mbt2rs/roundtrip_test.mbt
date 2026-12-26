@@ -140,7 +140,7 @@ test "strict public API requires the original spelling, including defaults" {
   let source = "fn greet(name? : String = \"world\") -> String { name }"
   let (items, errors) = @moonbitlang/parser.parse_string(source)
   assert_eq(errors.length(),0)
-  assert_true(@mbt2rs.to_rust(items).contains("compile_error!("))
+  assert_true(@mbt2rs.to_rust(items).contains("world"))
   let rust = @mbt2rs.to_rust(items, source~)
   assert_true(rust.contains("world"),msg=rust)
 }
@@ -179,5 +179,54 @@ test "the public project path must raise a visible diagnostic for omitted fields
     let rust = @mbt2rs.to_rust_project(items,input)
     assert_true(rust.contains("compile_error!("),msg=rust)
     assert_true(rust.contains(input),msg=rust)
+  }
+}
+
+///|
+test "an AST-only call emits safe declarations but never invents missing source" {
+  let inputs = [
+    "fn id(s : String) -> String { s }",
+    "pub struct Pair { a : Int; b : Int }",
+    "fn add(a : Int, b : Int) -> Int { a+b }",
+  ]
+  for source in inputs {
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+    assert_eq(diagnostics.length(), 0)
+    let result = @mbt2rs.to_rust(items)
+    assert_false(result.contains("compile_error!("),msg=result)
+    assert_true(result.contains("MoonBit declaration 1"))
+    assert_eq(result,@mbt2rs.to_rust_project(items,source))
+  }
+}
+
+///|
+test "anonymous effects and variant tags cannot disappear" {
+  for source in [
+    "fn make() { let callback = async fn() -> Int { 1 }; () }",
+    "fn make() { let callback = fn() nocancel { () }; () }",
+    "fn make() { let callback = fn() -> Int raise { 1 }; () }",
+    "fn make() { let callback = fn(x? : Int = 41) -> Int { x }; () }",
+    "enum Kind { A = 5; B = 9 }",
+    "fn answer() -> Int { let mut result = 0; for i = 1, j = 2; i < 3; i = j, j = i + 1 { result += i * 10 + j; if result > 100 { break } }; result }",
+  ] {
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+    assert_eq(diagnostics.length(),0,msg=source)
+    let result = @mbt2rs.to_rust_project(items,source)
+    assert_true(result.contains("compile_error!("),msg=result)
+    assert_true(result.contains(source),msg=result)
+    let bare = @mbt2rs.to_rust(items)
+    assert_true(bare.contains("compile_error!("),msg=bare)
+    assert_true(bare.contains("source unavailable"),msg=bare)
+  }
+}
+
+///|
+test "an explicitly typed unit error is not boxed" {
+  let source = "suberror Failure { Failed }\nfn attempt() -> Int raise Failure { raise Failed }\nfn answer() -> Int { try attempt() catch { _ => 41 } }"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  for rust in [@mbt2rs.to_rust(items), @mbt2rs.to_rust_project(items,source)] {
+    assert_true(rust.contains("return Err(Failure::Failed)"),msg=rust)
+    assert_false(rust.contains("Box::new(Failure::Failed)"),msg=rust)
   }
 }

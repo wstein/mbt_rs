@@ -72,13 +72,13 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Expr(self, expr) {
     For(
       binders=_,
       condition=_,
-      continue_block=_,
+      continue_block~,
       body=_,
       for_else=_,
       where_clause~,
       label~,
       loc=_,
-    ) => where_clause is None && label is None
+    ) => continue_block.length() <= 1 && where_clause is None && label is None
     ForEach(
       patterns=_,
       expr=_,
@@ -314,4 +314,42 @@ fn audited_source(item : @syntax.Impl) -> Bool {
   let audit = SourceAudit::{ reject: false, }
   @syntax.IterVisitor::visit_Impl(audit, item)
   !audit.reject
+}
+
+///|
+/// A closure cannot use the adapter protocol for a named function. In
+/// particular there is no entry point at which to apply parameter defaults.
+impl @syntax.IterVisitor for SourceAudit with fn visit_Func(self, func) {
+  let {
+    parameters,
+    params_loc: _,
+    body: _,
+    return_type: _,
+    error_type,
+    kind: _,
+    is_async,
+    nocancel_,
+    loc: _,
+  } = func
+  if is_async is Some(_) || nocancel_ is Some(_) || !(error_type is NoErrorType) {
+    self.reject = true
+  }
+  for param in parameters {
+    match param {
+      Positional(binder=_, ty=_) | DiscardPositional(ty=_, loc=_) => ()
+      Labelled(binder=_, ty=_)
+      | Optional(binder=_, default=_, ty=_)
+      | QuestionOptional(binder=_, ty=_) => self.reject = true
+    }
+  }
+  @syntax.IterVisitor::visit_Func(@syntax.IterVisitor::base(self), func)
+}
+
+///|
+impl @syntax.IterVisitor for SourceAudit with fn visit_ConstrDecl(self, decl) {
+  let { name: _, args: _, tag, loc: _, attrs, doc: _, } = decl
+  if tag is Some(_) || !attrs.is_empty() {
+    self.reject = true
+  }
+  @syntax.IterVisitor::visit_ConstrDecl(@syntax.IterVisitor::base(self), decl)
 }

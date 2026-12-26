@@ -8,6 +8,7 @@ priv struct ProjectLowering {
   iter_vars : Array[String]
   context : ProjectContext
   raising : Bool
+  error_owner : String?
   string_result : Bool
   owned_tuple : Bool
   maps : Array[String]
@@ -471,6 +472,9 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
         id={ name: Dot(pkg=owner, id=constr.name.name), loc, },
         loc~,
       )
+      if self.error_owner == Some(owner) {
+        return Raise(err_value=variant,loc~)
+      }
       let boxed = @syntax.Expr::Apply(
         func=Ident(id={ name: Dot(pkg="Box", id="new"), loc, }, loc~),
         args=@list.List([{ kind: Positional, value: variant, }]),
@@ -690,6 +694,7 @@ fn lower_project_item(
     slice_used: context.slice_used,
     context,
     raising,
+    error_owner: if item is TopFuncDef(fun_decl={error_type:ErrorType(ty=Name(constr_id={id:Ident(name~),..},..)),..},..) {Some(name)} else {None},
     owned_tuple: item
     is TopFuncDef(
       fun_decl={ return_type: Some(Option(ty=Tuple(..), ..) | Tuple(..)), .. },
