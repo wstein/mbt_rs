@@ -543,7 +543,12 @@ pub fn rust_print_expr(
     DotApply(self~, method_name~, args~, return_self~, ..) => {
       rust_print_expr(buf, self)
       buf.write_char('.')
-      let mapped = rust_lookup_method(method_name.name)
+      let mapped = if is_split_iterator(self) &&
+        ["filter","map","collect"].contains(method_name.name) {
+        if method_name.name == "collect" { "collect::<Vec<_>>" } else { method_name.name }
+      } else {
+        rust_lookup_method(method_name.name)
+      }
       if mapped.length() > 0 {
         buf.write_string(mapped)
       } else {
@@ -997,5 +1002,14 @@ fn rust_print_closure_params(
         }
       }
     }
+  }
+}
+
+///|
+fn is_split_iterator(expr : @syntax.Expr) -> Bool {
+  match expr {
+    DotApply(method_name={name:"split",..}, ..) => true
+    DotApply(self~,method_name={name:"filter" | "map",..}, ..) => is_split_iterator(self)
+    _ => false
   }
 }

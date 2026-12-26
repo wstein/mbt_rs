@@ -63,7 +63,18 @@ fn rust_print_impl(buf : StringBuilder, impl_ : @syntax.Impl, project~ : Bool = 
         buf.write_string("\n}")
       }
     }
-    TopTypeDef(type_decl) => rust_print_type_decl(buf, type_decl)
+    TopTypeDef(type_decl) => {
+      if project && type_decl.components is Error(_) {
+        buf.write_string("#[derive(Debug)]\n")
+      }
+      rust_print_type_decl(buf, type_decl)
+      if project && type_decl.components is Error(_) {
+        let name = type_decl.tycon
+        buf.write_string("\nimpl std::fmt::Display for \{name} {\n")
+        buf.write_string("    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { std::fmt::Debug::fmt(self, f) }\n")
+        buf.write_string("}\nimpl std::error::Error for \{name} {}")
+      }
+    }
     TopLetDef(binder~, ty~, expr~, vis~, is_constant~, attrs~, doc~, ..) => {
       rust_print_doc_string(buf, doc)
       rust_print_rust_attrs(buf, attrs)
@@ -752,14 +763,14 @@ pub fn to_rust_project(impls : @syntax.Impls, source : String) -> String {
   let out = StringBuilder::StringBuilder()
   let mut index = 0
   let mut emitted_slice = false
-  let slice_used = Ref(false)
+  let context = project_context(impls)
   for item in impls {
     index += 1
     let loc = item.loc()
     let buf = StringBuilder::StringBuilder()
-    rust_print_impl(buf, project_loops(item, slice_used), project=true)
+    rust_print_impl(buf, lower_project_item(item, context), project=true)
     let preview = buf.to_string()
-    if slice_used.val && !emitted_slice {
+    if context.slice_used.val && !emitted_slice {
       emitted_slice = true
       let helper =
         #|fn mbt_string_slice(value: &str, start: usize, end: usize) -> String {
