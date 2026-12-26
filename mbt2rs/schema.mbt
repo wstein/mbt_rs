@@ -3,7 +3,7 @@
 impl @syntax.IterVisitor for SourceAudit with fn visit_ConstrParam(self, param) {
   let { ty: _, mut_, label, } = param
   if mut_ || label is Some(_) {
-    self.reject = true
+    self.refuse("enum variant payload is mutable or labelled")
   }
   @syntax.IterVisitor::visit_ConstrParam(@syntax.IterVisitor::base(self), param)
 }
@@ -16,7 +16,7 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_TypeVarBinder(
 ) {
   let { name: _, name_loc: _, constraints, } = binder
   if !constraints.is_empty() {
-    self.reject = true
+    self.refuse("generic trait bounds have no Rust trait mapping")
   }
   @syntax.IterVisitor::visit_TypeVarBinder(
     @syntax.IterVisitor::base(self),

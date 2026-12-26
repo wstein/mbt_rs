@@ -759,7 +759,7 @@ fn rust_print_expr(
     }
     // Hole
     Hole(kind~, ..) => {
-      buf.write_char('\u0000')
+      buf.incomplete("placeholder expression has no executable body")
       match kind {
         Synthesized => buf.write_string("todo!()")
         Incomplete => buf.write_string("todo!(\"...\")")
@@ -919,7 +919,7 @@ fn rust_print_expr(
         hint="Use write! with the Rust output buffer.",
       )
     StaticAssert(body~, ..) => {
-      buf.write_char('\u0000')
+      buf.incomplete("static assertion cannot be erased")
       rust_print_expr(buf, body)
     }
   }

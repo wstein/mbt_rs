@@ -5,7 +5,7 @@ priv struct ProjectEffects {
   declarations : Map[String, @syntax.FunDecl]
   mut receiver : String
   mut needs_scope : Bool
-  mut rejected : Bool
+  mut rejection : String?
 }
 
 ///|
@@ -26,7 +26,7 @@ fn project_effects(
       }
     }
   }
-  { declarations, receiver: "self", needs_scope: false, rejected: false, }
+  { declarations, receiver: "self", needs_scope: false, rejection: None, }
 }
 
 ///|
@@ -45,7 +45,7 @@ fn ProjectEffects::call(
   for arg in args {
     let index = values.length()
     guard index < params.length() else {
-      self.rejected = true
+      self.rejection = Some("call \{name}: too many arguments")
       return expr
     }
     let param = params[index]
@@ -67,7 +67,9 @@ fn ProjectEffects::call(
       }
       (Positional(..), Positional) => ()
       (Optional(..), Positional) | (QuestionOptional(..), Positional) =>
-        self.rejected = true
+        self.rejection = Some(
+          "call \{name}: an optional argument was passed positionally",
+        )
       (Optional(binder~, ..), Labelled(label) | LabelledPun(label)) if binder.name ==
         label.name =>
         value = Apply(
@@ -77,7 +79,10 @@ fn ProjectEffects::call(
         )
       (Labelled(binder~, ..), Labelled(label) | LabelledPun(label)) if binder.name ==
         label.name => ()
-      _ => self.rejected = true
+      _ =>
+        self.rejection = Some(
+          "call \{name}: argument label or evaluation order does not match the signature",
+        )
     }
     values.push({ kind: Positional, value, })
   }
@@ -88,7 +93,7 @@ fn ProjectEffects::call(
         value: Ident(id={ name: Ident(name="None"), loc, }, loc~),
       })
     } else {
-      self.rejected = true
+      self.rejection = Some("call \{name}: missing required argument")
     }
   }
   let call = @syntax.Expr::Apply(func~, args=@list.List(values[:]), loc~)
@@ -96,7 +101,9 @@ fn ProjectEffects::call(
     // Only the immediate input of a handled Result has an installed error
     // edge. Reject a nested or discarded call until that edge is available.
     if !caught && !(decl.error_type is (NoErrorType | Noraise(..))) {
-      self.rejected = true
+      self.rejection = Some(
+        "call \{name}: raising call has no installed error handler",
+      )
     }
     return call
   }

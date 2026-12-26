@@ -95,8 +95,12 @@ async fn generate(config : String, run_check : Bool) -> Unit {
       raise Refused("\{source.input}: \{errors.length()} MoonBit parser errors")
     }
     output_allowed("\{generated}/\{source.output}")
+    let report : Array[String] = []
     outputs[source.output] = marker +
-      @mbt2rs.to_rust_project(impls, original, interfaces~)
+      @mbt2rs.to_rust_project(impls, original, interfaces~, report~)
+    for reason in report {
+      @stdio.stderr.text.write("\{source.input}: \{reason}\n")
+    }
   }
   for name, rust in outputs {
     let path = "\{generated}/\{name}"

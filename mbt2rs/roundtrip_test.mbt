@@ -926,3 +926,89 @@ test "PS12 catch, try else and a destructuring loop check their pattern binders"
     )
   }
 }
+
+///|
+test "WI110 reasons align report and output with original declaration" {
+  let sources = [
+    ("fn good(x : Int) -> Int { x }", ""),
+    ("fn mystery(v : Mystery) -> Int { v.length() }", "method length"),
+    ("fn read() -> Unit { unknown(1) }", "call unknown"),
+    ("fn scalar(x : Double) -> Unit { println(x) }", "println"),
+    ("fn size(table : Map[String,Int]) -> Int { table.length() }", "Map"),
+    ("fn external() -> Unit { @fs.touch(\"x\") }", "@fs.touch"),
+    ("fn width(x : Int,y : Int) -> Int { x / y }", "division"),
+    (
+      "fn nested(x : Int, y : Double?) -> String { match y { Some(x) => x.to_string(); None => \"-\" } }",
+      "shadow",
+    ),
+    ("fn after() -> Int { 42 }", ""),
+  ]
+  let source = sources.iter().map(p => p.0).collect().join("\n")
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let report : Array[String] = []
+  let rust = @mbt2rs.to_rust_project(items, source, report~)
+  assert_eq(report.length(), 7, msg=rust)
+  let mut j = 0
+  for i, example in sources {
+    let (original, expected) = example
+    if expected != "" {
+      let entry = report[j]
+      assert_true(
+        entry.contains(
+          "declaration " +
+          (i + 1).to_string() +
+          ", line " +
+          (i + 1).to_string() +
+          ": ",
+        ) &&
+        entry.contains(expected),
+        msg=entry,
+      )
+      assert_true(
+        rust.contains("untranslated MoonBit: " + entry + "\n" + original),
+        msg=rust,
+      )
+      j += 1
+    }
+  }
+  assert_true(rust.contains("fn good(") && rust.contains("fn after("))
+  assert_eq(rust.split("compile_error!(").count(), 8)
+  assert_eq(rust, @mbt2rs.to_rust_project(items, source))
+}
+
+///|
+test "WI110 reasons distinguish source, effects and a printer blocker without losing fences" {
+  let sections = [
+    ("fn absent() -> Int { ... }", "Hole"),
+    ("fn divide(v : Int,w : Int) -> Int { v / w }", "division"),
+    (
+      "fn print_shadow(w : Int, f : Double?) -> String { match f { Some(w)=>w.to_string();None=>\"none\" } }",
+      "shadow",
+    ),
+    ("fn does_throw() -> Unit raise { abort(\"fault\") }", "abort"),
+    ("fn lost() -> Int raise { does_throw(); 9 }", "error handler"),
+    ("fn quoted() -> Int { // \"#\n  unknown() }", "unknown"),
+  ]
+  let source = sections.iter().map(p => p.0).collect().join("\n")
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let report : Array[String] = []
+  let rust = @mbt2rs.to_rust_project(items, source, report~)
+  assert_eq(report.length(), sections.length(), msg=rust)
+  let ast = @mbt2rs.to_rust(items)
+  for i, pair in sections {
+    let (original, reason) = pair
+    let row = report[i]
+    assert_true(row.contains(reason), msg=row)
+    assert_true(rust.contains(row + "\n" + original), msg=rust)
+    assert_true(
+      ast.contains(row) && ast.contains("original source unavailable"),
+      msg=ast,
+    )
+  }
+  assert_true(
+    rust.contains("compile_error!(r##\"untranslated MoonBit: "),
+    msg=rust,
+  )
+}

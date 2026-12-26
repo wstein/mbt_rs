@@ -44,7 +44,13 @@ def check(source, rust, kind):
             fence = "#"
             while '"' + fence in original:
                 fence += "#"
-            diagnostic = f'compile_error!(r{fence}"untranslated MoonBit\n{original}"{fence});\n'
+            prefix = f'compile_error!(r{fence}"untranslated MoonBit: declaration {index}, line {line}: '
+            header, sep, _ = block.partition("\n")
+            detail = header.removeprefix(prefix)
+            if not (header.startswith(prefix) and sep and detail.startswith(("fn ", "type "))
+                    and detail.partition(": ")[2].strip()):
+                raise ValueError(f"{kind}: missing rejection reason at {name}")
+            diagnostic = f'{header}\n{original}"{fence});\n'
             if not block.startswith(diagnostic):
                 raise ValueError(f"{kind}: changed diagnostic or source for {name}")
             rejected.add(index)
@@ -72,6 +78,8 @@ def main():
     print(f"{kind}: checked original-source diagnostics for " +
           ", ".join(names[n-1] for n in sorted(rejected)), file=sys.stderr)
     for mutation in [
+        re.sub(r'(untranslated MoonBit: declaration [0-9]+, line [0-9]+: )[^\n]*', r'\1', rust, count=1),
+        re.sub(r'(untranslated MoonBit: declaration [0-9]+, line [0-9]+: (?:type|fn) [^ ]+: )[^\n]*', r'\1', rust, count=1),
         rust.replace("untranslated MoonBit", "untranslated MBT", 1),
         rust.replace("compile_error!(", "panic!(", 1),
         rust + '\ncompile_error!("unexpected");',

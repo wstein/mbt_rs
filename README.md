@@ -80,14 +80,17 @@ failure if the command fails. Use that option with a manifest you trust.
 The selected files are generated independently. Existing generated modules
 that are removed from the manifest remain on disk.
 
-The project command numbers declarations in source order. When the printer
-reports an unsupported feature, the generated file contains a Rust
-`compile_error!` with the original MoonBit declaration in place of the partial
-translation. Other declarations are still available for review. The command
-does not supply missing Rust APIs or runtime adapters.
+The project command numbers declarations in source order. For each rejection
+it prints the input path, declaration number, source line and a blocking reason
+on stderr. The Rust `compile_error!` carries the same entry followed by the
+original MoonBit declaration. Other declarations remain available for review.
+The command does not supply missing Rust APIs or runtime adapters.
 
 The library uses the same declaration checks. Pass the original source
 to `to_rust(items, source~)` or `to_rust_project(items, source)`.
+To collect the same entries without the CLI path prefix, pass a fresh
+`Array[String]` as `report~` to `to_rust_project`. Entries are appended in
+declaration order. A reason names one blocker; another may surface after a fix.
 The AST-only `to_rust(items)` checks the same fields. It identifies
 a rejected declaration by number and states that its source is unavailable.
 

@@ -74,8 +74,11 @@ fn finish() -> Int {
 }
 fn after() -> Int { 42 }
 END
-"$tool" project.json
+"$tool" project.json 2> reasons
 out=rust/src/generated/answer.rs
+grep -Fqx 'answer.mbt: declaration 3, line 3: fn finish: call cleanup: no declaration or adapter establishes its effects' reasons
+test "$(grep -c '^answer.mbt: declaration ' reasons)" = 1
+grep -Fq "untranslated MoonBit: $(sed -n 's/^answer.mbt: //p' reasons)" "$out"
 test "$(grep -c '^// MoonBit declaration ' "$out")" = 4
 test "$(grep -c '^compile_error!' "$out")" = 1
 sed -n '3,6p' answer.mbt > original

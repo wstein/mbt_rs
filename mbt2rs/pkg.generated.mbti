@@ -19,7 +19,7 @@ pub fn rust_lookup_type(String) -> String
 
 pub fn to_rust(@list.List[@syntax.Impl], source? : String) -> String
 
-pub fn to_rust_project(@list.List[@syntax.Impl], String, interfaces? : Array[@list.List[@syntax.Impl]]) -> String
+pub fn to_rust_project(@list.List[@syntax.Impl], String, interfaces? : Array[@list.List[@syntax.Impl]], report? : Array[String]) -> String
 
 // Errors
 

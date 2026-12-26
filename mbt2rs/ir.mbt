@@ -41,7 +41,7 @@ fn plan_control(expr : @syntax.Expr) -> ControlIR {
       where_clause=None,
       ..
     ) => {
-      let edges = ProjectAudit::{ reject: false, breaks: 0, continues: 0, }
+      let edges = ProjectAudit::{ reject: None, breaks: 0, continues: 0, }
       @syntax.IterVisitor::visit_Expr(edges, body)
       if edges.breaks > 0 && for_else is Some(_) {
         Unsupported("break bypasses nobreak")
@@ -67,7 +67,7 @@ fn plan_control(expr : @syntax.Expr) -> ControlIR {
       }
     }
     While(loop_cond~, loop_body~, while_else~, label=None, ..) => {
-      let edges = ProjectAudit::{ reject: false, breaks: 0, continues: 0, }
+      let edges = ProjectAudit::{ reject: None, breaks: 0, continues: 0, }
       @syntax.IterVisitor::visit_Expr(edges, loop_body)
       if edges.breaks > 0 && while_else is Some(_) {
         Unsupported("break bypasses nobreak")
@@ -110,7 +110,7 @@ fn render_control(
   indent : Int32,
 ) -> Unit {
   guard control.start <= control.stop else {
-    buf.write_char('\u0000')
+    buf.incomplete("inverted source span for a control expression")
     return
   }
   match control.node {
@@ -197,10 +197,7 @@ fn render_control(
       rust_print_indent(buf, indent)
       rust_print_expr(buf, body, indent~)
     }
-    Unsupported(reason) => {
-      buf.write_string(reason)
-      buf.write_char('\u0000')
-    }
+    Unsupported(reason) => buf.incomplete(reason)
   }
 }
 

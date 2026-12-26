@@ -16,7 +16,13 @@ fn rust_todo(
 ) -> Unit {
   // Internal marker survives nested expression buffers. Looking for the
   // printed TODO text would also reject strings containing that text.
-  buf.write_char('\u0000')
+  buf.incomplete(
+    if reason.is_empty() {
+      feature
+    } else {
+      feature + ": " + reason
+    },
+  )
   buf.write_string("/* TODO(transpile): ")
   buf.write_string(feature)
   if reason.length() > 0 {
@@ -34,7 +40,7 @@ fn rust_todo(
 /// Both entry points share the same gate. An AST without original text
 /// can still be translated, but cannot supply the rejected source spelling.
 pub fn to_rust(impls : @syntax.Impls, source? : String) -> String {
-  publish_project(impls, source, [])
+  publish_project(impls, source, [], [])
 }
 
 ///|
@@ -842,15 +848,16 @@ fn rust_print_rust_attrs(
 }
 
 ///|
-/// Print each declaration independently. A failed translation cannot leave a
-/// partial Rust item behind. The diagnostic uses the parser's original span,
-/// so even a cleanup containing Rust comment delimiters is safe to inspect.
+/// Each rejected declaration appends one numbered cause to the optional
+/// report. Its diagnostic quotes the parser's original span inside a fenced
+/// Rust literal, including any comment delimiters in a cleanup.
 pub fn to_rust_project(
   impls : @syntax.Impls,
   source : String,
   interfaces~ : Array[@syntax.Impls] = [],
+  report~ : Array[String] = [],
 ) -> String {
-  publish_project(impls, Some(source), interfaces)
+  publish_project(impls, Some(source), interfaces, report)
 }
 
 ///|
@@ -858,11 +865,14 @@ fn publish_project(
   impls : @syntax.Impls,
   source : String?,
   interfaces : Array[@syntax.Impls],
+  report : Array[String],
 ) -> String {
   let document = match source {
     Some(text) => {
       guard read_source(text, impls) is Some(doc) else {
-        return rejected_source(text)
+        let issue = "source and syntax tree disagree: declaration boundaries cannot be trusted"
+        report.push(issue)
+        return rejected_source(text, issue)
       }
       Some(doc)
     }
@@ -929,8 +939,9 @@ fn publish_project(
       notes.outside(out, doc.declarations[index - 1].start)
     }
     let inside = notes.next
-    effects.rejected = false
-    let approved = audited_source(item)
+    effects.rejection = None
+    context.reason.val = ""
+    let approved = audited_source(item, reason=context.reason)
     let lowered = if approved {
       let result = @syntax.MapVisitor::visit_Impl(
         effects,
@@ -979,11 +990,35 @@ fn publish_project(
     out.write_string(
       "// MoonBit declaration \{index}, line \{loc.start.lnum}\n",
     )
-    if lowered is None ||
-      effects.rejected ||
-      (lowered is Some(result) && project_rejects(result)) ||
-      preview.contains("\u0000") ||
-      preview.is_empty() {
+    let rejection = if lowered is None {
+      Some(context.reason.val)
+    } else if effects.rejection is Some(reason) {
+      Some(reason)
+    } else if lowered is Some(result) &&
+      project_rejection(result) is Some(reason) {
+      Some(if context.reason.val == "" { reason } else { context.reason.val })
+    } else if preview.contains("\u0000") {
+      Some("printer: " + preview_issue(preview))
+    } else if preview.is_empty() {
+      Some("printer produced no Rust item for this declaration")
+    } else {
+      None
+    }
+    if rejection is Some(reason) {
+      let title = match item {
+        TopFuncDef(fun_decl~, ..) => {
+          let owner = match fun_decl.type_name {
+            Some({ name: Ident(name~), .. }) => name + "::"
+            _ => ""
+          }
+          "fn " + owner + fun_decl.name.name + ": "
+        }
+        TopTypeDef(t) => "type " + t.tycon + ": "
+        TopLetDef(binder~, ..) => "let " + binder.name + ": "
+        _ => ""
+      }
+      let entry = "declaration \{index}, line \{loc.start.lnum}: \{title}\{reason}"
+      report.push(entry)
       if document is Some(doc) {
         let decl = doc.declarations[index - 1]
         notes.next = inside
@@ -991,10 +1026,12 @@ fn publish_project(
               notes.notes[notes.next].1 < decl.stop {
           notes.next += 1
         }
-        out.write_string(rejected_source(doc.span(decl.start, decl.stop)))
+        out.write_string(
+          rejected_source(doc.span(decl.start, decl.stop), entry),
+        )
       } else {
         out.write_string(
-          "compile_error!(\"untranslated MoonBit: original source unavailable for declaration \{index}\");\n",
+          "compile_error!(\"untranslated MoonBit: \{entry}, original source unavailable for declaration \{index}\");\n",
         )
       }
     } else {
@@ -1010,10 +1047,26 @@ fn publish_project(
 }
 
 ///|
-fn rejected_source(original : String) -> String {
+fn rejected_source(original : String, entry : String) -> String {
   let mut delimiter = "#"
-  while original.contains("\"\{delimiter}") {
+  while original.contains("\"\{delimiter}") || entry.contains("\"\{delimiter}") {
     delimiter += "#"
   }
-  "compile_error!(r\{delimiter}\"untranslated MoonBit\n\{original}\"\{delimiter});\n"
+  "compile_error!(r\{delimiter}\"untranslated MoonBit: \{entry}\n\{original}\"\{delimiter});\n"
+}
+
+///|
+/// Keep the reason beside the strict marker. Expression printers can use
+/// temporary writers and embed their output in another buffer.
+fn RustWriter::incomplete(self : RustWriter, reason : String) -> Unit {
+  self.write_char('\u0000')
+  self.write_string(reason)
+  self.write_char('\u0000')
+}
+
+///|
+fn preview_issue(preview : String) -> String {
+  let parts = preview.split("\u0000")
+  ignore(parts.next())
+  parts.next().unwrap().to_owned()
 }
