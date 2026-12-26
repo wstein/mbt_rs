@@ -118,6 +118,46 @@ In the library, request a draft with
 `@mbt2rs.to_rust_project(items, source, draft=true, report~)`.
 A source and syntax tree mismatch still produces a hard error.
 
+### Compiler types on the fixed Markdown sample
+
+WI-0110 stopped below the 24/30 strict emission cutoff. The baseline translated
+15/30 declarations. The experiment replaced name rules for integer width,
+text and method receivers with `moon-ide hover` results. Its 9/30 measures
+a conservative policy. Only `String` counted as owned text, and 26 of 195
+identifier spans had no matching type evidence. The experiment had no fallback
+for those spans. It lost declarations 2, 9, 20, 22, 23 and 26 and gained none.
+
+The independent review repeated the trial with `StringView` accepted as text
+and the existing rule as a fallback for missing evidence. It recovered the
+same 15/30 as the baseline. The reviewer also compared 13 of the 15 baseline
+declarations with MoonBit, including the six lost ones, and found matching
+results in 13,756 observations.
+
+Types alone can reach at most 16/30 under the existing checks. At least
+14 of 15 baseline rejections also involve a separate obstacle. Declarations
+1, 3, 7, 8, 10, 11, 21, 24, 25 and 28 need `Json` constructors. In 4, 5 and
+27 the `Map` ownership or case conversion rules intervene. Declaration 30
+requires an `@utf8` adapter. This bound even grants declaration 17 a translation
+despite its updates to an array field.
+
+The input is a private snapshot of the viewer package from review 2.
+It is not distributed with this repository. The script pins the SHA-256 of
+`markdown.mbt`. Run the tests from this checkout. To replay the conservative
+experiment, set `viewer` to the snapshot directory and use a fresh scratch
+subdirectory with this checkout's MoonBit dependencies installed.
+
+```sh
+python3 -B cmd/mbt2rs-project/compiler_trial_test.py
+python3 -B cmd/mbt2rs-project/compiler_trial.py "$viewer" "$scratch/trial"
+```
+
+The script builds both strict translators in scratch and queries a fresh copy
+of the viewer package. Reordered replies fail the run. Missing types and
+imprecise ranges give no evidence. The trial matched 169 of 195 distinct
+identifier spans. Both Rust outputs, diagnostics and the lookup trace stay
+in scratch. Strict emission alone gives no evidence that the whole Rust module
+builds or behaves like MoonBit.
+
 ### Quality Report
 
 ```bash
