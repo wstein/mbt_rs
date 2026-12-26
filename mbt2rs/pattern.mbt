@@ -1,6 +1,6 @@
 ///|
 /// Print a pattern as Rust.
-pub fn rust_print_pattern(buf : StringBuilder, pat : @syntax.Pattern) -> Unit {
+fn rust_print_pattern(buf : StringBuilder, pat : @syntax.Pattern) -> Unit {
   match pat {
     Alias(pat~, alias_~, ..) => {
       buf.write_string(alias_.name)

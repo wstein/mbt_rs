@@ -31,14 +31,13 @@ fn rust_todo(
 }
 
 ///|
-/// Convert MoonBit impls to Rust code string.
-pub fn to_rust(impls : @syntax.Impls) -> String {
-  let buf = StringBuilder::StringBuilder()
-  for impl_ in impls {
-    rust_print_impl(buf, impl_)
-    buf.write_char('\n')
+/// An AST alone cannot carry the physical text of a rejected declaration,
+/// regular comments or exact source boundaries. Supply the original source.
+pub fn to_rust(impls : @syntax.Impls, source? : String) -> String {
+  match source {
+    Some(text) => to_rust_project(impls,text)
+    None => "compile_error!(\"mbt2rs needs the original MoonBit source; use to_rust(items, source=text) or to_rust_project(items, text)\");\n"
   }
-  buf.to_string().replace_all(old="\u0000", new="")
 }
 
 ///|
@@ -909,7 +908,7 @@ pub fn to_rust_project(
     out.write_string(
       "// MoonBit declaration \{index}, line \{loc.start.lnum}\n",
     )
-    if effects.rejected ||
+    if !audited_source(item) || effects.rejected ||
       project_rejects(lowered) ||
       preview.contains("\u0000") ||
       preview.is_empty() {

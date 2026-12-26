@@ -87,3 +87,23 @@ if "$tool" project.json --check > failure 2>&1; then
 fi
 grep -Fq 'error: untranslated MoonBit' failure
 printf '%s\n' 'Project mode regenerates Rust, preserves adapters, and rejects incomplete translations at compile time.'
+cat > answer.mbt <<'MBT'
+struct Note { text : String }
+fn units(note : Note) -> Int { note.text.length() }
+fn emoji() -> Int { let literal = "🌊"; let renamed = literal; renamed.length() }
+fn checked(x : Int, y : Int) -> Int { x + y }
+fn defaulted(arg? : Int = 41) -> Int { arg }
+fn answer() -> Int { defaulted() }
+MBT
+"$tool" project.json
+cat > check.rs <<'RS'
+include!("rust/src/generated/answer.rs");
+fn main() {
+    assert_eq!(units(Note { text:"🌊".into() }), 2);
+    assert_eq!(emoji(), 2);
+    assert_eq!(checked(i32::MAX, 1), i32::MIN);
+    assert_eq!(answer(), 41);
+}
+RS
+rustc --edition 2024 -C overflow-checks=yes check.rs -o probe
+./probe

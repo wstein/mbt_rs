@@ -47,8 +47,8 @@ import {
 ```moonbit
 let source = "fn add(x : Int, y : Int) -> Int { x + y }"
 let (impls, _) = @moonbitlang/parser.parse_string(source)
-let rust_code = @mbt2rs.to_rust(impls)
-// → "fn add(x: i32, y: i32) -> i32 {\n    x + y\n}\n"
+let rust_code = @mbt2rs.to_rust(impls, source~)
+// Project output includes a numbered declaration and i32::wrapping_add(x, y).
 ```
 
 ### MoonBit → Rust project mode
@@ -84,8 +84,12 @@ The project command numbers declarations in source order. When the printer
 reports an unsupported feature, the generated file contains a Rust
 `compile_error!` with the original MoonBit declaration in place of the partial
 translation. Other declarations are still available for review. The command
-does not supply missing Rust APIs or runtime adapters. The library and
-single-file API still emit previews with TODO comments.
+does not supply missing Rust APIs or runtime adapters.
+
+The library uses the same declaration checks. Pass the original source
+to `to_rust(items, source~)` or `to_rust_project(items, source)`. A call to
+`to_rust(items)` without source produces a Rust compile error: an AST
+does not retain all comments and source spellings.
 
 ### Quality Report
 

@@ -3,7 +3,7 @@
 fn assert_rust(source : String, expected : String) -> Unit raise {
   let (impls, errors) = @moonbitlang/parser.parse_string(source)
   assert_eq(errors.length(), 0)
-  let result = @mbt2rs.to_rust(impls)
+  let result = preview_rust(impls)
   assert_eq(result, expected)
 }
 
@@ -184,7 +184,7 @@ test "rust: string interpolation" {
     " }"
   let (impls, errors) = @moonbitlang/parser.parse_string(source)
   assert_eq(errors.length(), 0)
-  let result = @mbt2rs.to_rust(impls)
+  let result = preview_rust(impls)
   assert_eq(
     result, "fn greet(name: String) -> String {\n    format!(\"hello {}\", name)\n}\n",
   )

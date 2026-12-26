@@ -3,6 +3,7 @@
 /// identifies a string. Arrays and maps keep their own iteration protocols.
 priv struct ProjectLowering {
   char_vectors : Array[String]
+  collections : Array[String]
   strings : Array[String]
   iter_vars : Array[String]
   context : ProjectContext
@@ -116,9 +117,23 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
     self.strings.contains(name) {
     self.char_vectors.push(binder.name)
   }
+  let collection_depth = self.collections.length()
+  if expr
+    is Let(
+      pattern=Var(binder),
+      expr=Array(..)
+      | DotApply(method_name={ name: "collect", .. }, ..),
+      ..
+    ) {
+    self.collections.push(binder.name)
+  }
   let string_depth = self.strings.length()
   if expr is Let(pattern=Var(binder), expr=value, ..) &&
     (
+      (
+        value is Ident(id={ name: Ident(name=other), .. }, ..) &&
+        self.strings.contains(other)
+      ) ||
       value is Constant(c=String(_), ..) ||
       value
       is DotApply(
@@ -146,6 +161,9 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
   while self.char_vectors.length() > char_depth {
     ignore(self.char_vectors.pop())
   }
+  while self.collections.length() > collection_depth {
+    ignore(self.collections.pop())
+  }
   while self.strings.length() > string_depth {
     ignore(self.strings.pop())
   }
@@ -153,6 +171,24 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
     ignore(self.iter_vars.pop())
   }
   match mapped {
+    Infix(op={ name: Ident(name="+" | "-" | "*" as op), .. }, lhs~, rhs~, loc~) if self.int32_operand(
+        lhs,
+      ) &&
+      self.int32_operand(rhs) => {
+      let method_id = match op {
+        "+" => "wrapping_add"
+        "-" => "wrapping_sub"
+        _ => "wrapping_mul"
+      }
+      Apply(
+        func=Ident(id={ name: Dot(pkg="i32", id=method_id), loc, }, loc~),
+        args=@list.List([
+          { kind: Positional, value: lhs, },
+          { kind: Positional, value: rhs, },
+        ]),
+        loc~,
+      )
+    }
     DotApply(
       self=Ident(id={ name: Ident(name~), .. }, ..) as value,
       method_name={ name: "all", .. },
@@ -503,6 +539,20 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       (
         input is Constant(c=String(_), ..) ||
         (
+          input
+          is DotApply(
+            self=Field(
+              record=Ident(id={ name: Ident(name=owner), .. }, ..),
+              accessor=Label(key),
+              ..
+            ),
+            method_name={ name: "clone", .. },
+            ..
+          ) &&
+          self.records.contains(owner) &&
+          self.context.string_fields.contains((self.records[owner], key.name))
+        ) ||
+        (
           input is Ident(id={ name: Ident(name~), .. }, ..) &&
           self.strings.contains(name)
         )
@@ -512,6 +562,17 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
         "$i32",
         [],
       )
+    DotApply(
+      self=Ident(id={ name: Ident(name~), .. }, ..) as receiver,
+      method_name={ name: "length", .. },
+      args=Empty,
+      return_self=false,
+      ..
+    ) if self.collections.contains(name) ||
+      self.maps.contains(name) ||
+      self.records.get(name)
+      is Some("Array" | "ArrayView" | "Bytes" | "BytesView") =>
+      rust_method(receiver, "len", [])
     ArrayGetSlice(
       array=Ident(id={ name: Ident(name~), .. }, ..) as input,
       start_index~,
@@ -620,6 +681,7 @@ fn lower_project_item(
       ..
     )
   let visitor = ProjectLowering::{
+    collections: [],
     char_vectors: [],
     strings,
     iter_vars: [],
@@ -880,6 +942,7 @@ impl @syntax.IterVisitor for ProjectAudit with fn visit_Expr(self, expr) {
         (while_else is Some(_) && self.breaks > before_break) {
         self.reject = true
       }
+    DotApply(method_name={ name: "length", .. }, ..) => self.reject = true
     DotApply(
       method_name={ name: "trim" | "trim_start" | "trim_end", .. },
       args=More({ kind: Labelled({ name: "chars", .. }), .. }, tail=Empty),
@@ -910,4 +973,33 @@ fn project_rejects(item : @syntax.Impl) -> Bool {
   let audit = ProjectAudit::{ reject: false, breaks: 0, continues: 0, }
   @syntax.IterVisitor::visit_Impl(audit, item)
   audit.reject
+}
+
+///|
+/// Only use an i32 intrinsic for an unambiguous default integer operation.
+fn ProjectLowering::int32_operand(
+  self : ProjectLowering,
+  e : @syntax.Expr,
+) -> Bool {
+  match e {
+    Constant(c=Int(_), ..) => true
+    Ident(id={ name: Ident(name~), .. }, ..) =>
+      self.records.get(name) is Some("Int" | "Int32")
+    Apply(
+      func=Ident(
+        id={
+          name: Dot(
+            pkg="i32",
+            id="wrapping_add"
+            | "wrapping_sub"
+            | "wrapping_mul",
+          ),
+          ..
+        },
+        ..
+      ),
+      ..
+    ) => true
+    _ => false
+  }
 }

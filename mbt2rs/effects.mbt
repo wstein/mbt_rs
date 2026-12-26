@@ -61,6 +61,8 @@ fn ProjectEffects::call(
         value = Array(exprs=vals, is_iter~, loc=aloc)
       }
       (Positional(..), Positional) => ()
+      (Optional(..), Positional) | (QuestionOptional(..), Positional) =>
+        self.rejected = true
       (Optional(binder~, ..), Labelled(label) | LabelledPun(label)) if binder.name ==
         label.name =>
         value = Apply(
@@ -139,6 +141,12 @@ impl @syntax.MapVisitor for ProjectEffects with fn visit_Expr(self, expr) {
       is Some(decl) &&
       (
         decl.is_async is Some(_) ||
+        (
+          decl.decl_params is Some(ps) &&
+          ps
+          .iter()
+          .any(fn(p) { p is Optional(..) || p is QuestionOptional(..) })
+        ) ||
         args.iter().any(fn(a) { !(a.kind is Positional) })
       ) => self.call(expr, caught=false)
     Ident(id={ name: Ident(name="self"), .. }, loc~) if self.receiver != "self" =>

@@ -17,15 +17,7 @@ pub fn rust_lookup_method(String) -> String
 
 pub fn rust_lookup_type(String) -> String
 
-pub fn rust_print_constant(StringBuilder, @syntax.Constant) -> Unit
-
-pub fn rust_print_expr(StringBuilder, @syntax.Expr, indent? : Int32) -> Unit
-
-pub fn rust_print_pattern(StringBuilder, @syntax.Pattern) -> Unit
-
-pub fn rust_print_type(StringBuilder, @syntax.Type) -> Unit
-
-pub fn to_rust(@list.List[@syntax.Impl]) -> String
+pub fn to_rust(@list.List[@syntax.Impl], source? : String) -> String
 
 pub fn to_rust_project(@list.List[@syntax.Impl], String, interfaces? : Array[@list.List[@syntax.Impl]]) -> String
 

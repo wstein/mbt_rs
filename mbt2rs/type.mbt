@@ -20,7 +20,7 @@ fn rust_map_type_name(name : String) -> String {
 
 ///|
 /// Print a type expression as Rust.
-pub fn rust_print_type(buf : StringBuilder, ty : @syntax.Type) -> Unit {
+fn rust_print_type(buf : StringBuilder, ty : @syntax.Type) -> Unit {
   match ty {
     Any(..) => buf.write_char('_')
     Arrow(args~, res~, err~, ..) => {

@@ -1,6 +1,6 @@
 ///|
 /// Print an expression as Rust.
-pub fn rust_print_expr(
+fn rust_print_expr(
   buf : StringBuilder,
   expr : @syntax.Expr,
   indent~ : Int32 = 0,
