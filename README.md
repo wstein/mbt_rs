@@ -104,7 +104,10 @@ moon run --target native cmd/mbt2rs-project -- /path/to/project.json --draft
 ```
 
 The default stays strict. The draft uses the same checks and stderr report.
-At every rejected declaration, `// UNPROVEN:` gives the first blocking reason.
+At every rejected declaration, `// UNPROVEN:` repeats the first blocking reason.
+The preceding comments list the checks that failed, by source line and
+zero-based character offset. Multiple failures on one line have separate
+entries. A `todo!()` with a reason stops a missing control transfer in place.
 The `// | ` lines preserve the MoonBit declaration, followed by a Rust sketch
 or a TODO where the printer has no translation. Review the whole marked
 declaration. Draft Rust can fail to compile or behave differently.

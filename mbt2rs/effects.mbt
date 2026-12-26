@@ -6,6 +6,7 @@ priv struct ProjectEffects {
   mut receiver : String
   mut needs_scope : Bool
   mut rejection : String?
+  sites : DraftSites?
 }
 
 ///|
@@ -26,7 +27,13 @@ fn project_effects(
       }
     }
   }
-  { declarations, receiver: "self", needs_scope: false, rejection: None, }
+  {
+    declarations,
+    receiver: "self",
+    needs_scope: false,
+    rejection: None,
+    sites: None,
+  }
 }
 
 ///|
@@ -45,7 +52,16 @@ fn ProjectEffects::call(
   for arg in args {
     let index = values.length()
     guard index < params.length() else {
-      self.rejection = Some("call \{name}: too many arguments")
+      self.refuse(
+        (loc.start.lnum, loc.start.cnum),
+        "call \{name}: too many arguments",
+      )
+      if self.sites is Some(_) {
+        // A bad argument count must not hide a second call in the excess inputs.
+        for extra in args.iter().drop(index) {
+          ignore(@syntax.MapVisitor::visit_Expr(self, extra.value))
+        }
+      }
       return expr
     }
     let param = params[index]
@@ -67,7 +83,8 @@ fn ProjectEffects::call(
       }
       (Positional(..), Positional) => ()
       (Optional(..), Positional) | (QuestionOptional(..), Positional) =>
-        self.rejection = Some(
+        self.refuse(
+          (loc.start.lnum, loc.start.cnum),
           "call \{name}: an optional argument was passed positionally",
         )
       (Optional(binder~, ..), Labelled(label) | LabelledPun(label)) if binder.name ==
@@ -80,7 +97,8 @@ fn ProjectEffects::call(
       (Labelled(binder~, ..), Labelled(label) | LabelledPun(label)) if binder.name ==
         label.name => ()
       _ =>
-        self.rejection = Some(
+        self.refuse(
+          (loc.start.lnum, loc.start.cnum),
           "call \{name}: argument label or evaluation order does not match the signature",
         )
     }
@@ -93,7 +111,10 @@ fn ProjectEffects::call(
         value: Ident(id={ name: Ident(name="None"), loc, }, loc~),
       })
     } else {
-      self.rejection = Some("call \{name}: missing required argument")
+      self.refuse(
+        (loc.start.lnum, loc.start.cnum),
+        "call \{name}: missing required argument",
+      )
     }
   }
   let call = @syntax.Expr::Apply(func~, args=@list.List(values[:]), loc~)
@@ -101,7 +122,8 @@ fn ProjectEffects::call(
     // Only the immediate input of a handled Result has an installed error
     // edge. Reject a nested or discarded call until that edge is available.
     if !caught && !(decl.error_type is (NoErrorType | Noraise(..))) {
-      self.rejection = Some(
+      self.refuse(
+        (loc.start.lnum, loc.start.cnum),
         "call \{name}: raising call has no installed error handler",
       )
     }
@@ -227,5 +249,17 @@ impl @syntax.MapVisitor for ProjectEffects with fn visit_Expr(self, expr) {
       Defer(expr=rust_method(action, "$receiver", []), body=rest, loc~)
     }
     _ => @syntax.MapVisitor::visit_Expr(@syntax.MapVisitor::base(self), expr)
+  }
+}
+
+///|
+fn ProjectEffects::refuse(
+  self : ProjectEffects,
+  position : (Int32, Int32),
+  reason : String,
+) -> Unit {
+  self.rejection = Some(reason)
+  if self.sites is Some(sites) {
+    sites.add(position, reason)
   }
 }

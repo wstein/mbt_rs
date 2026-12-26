@@ -31,7 +31,13 @@ fn rust_todo(
   }
   if hint.length() > 0 {
     buf.write_string("\n * Fix: ")
-    buf.write_string(hint)
+    // Hints may include a rendered cleanup, including MoonBit strings.
+    // Escape each slash neighbouring a star, also in overlapping tokens.
+    buf.write_string(
+      without_issues(hint)
+      .replace_all(old="/*", new="/ *")
+      .replace_all(old="*/", new="* /"),
+    )
   }
   buf.write_string(" */")
 }
@@ -1032,6 +1038,19 @@ fn publish_project(
         }
         let original = doc.span(decl.start, decl.stop)
         if draft {
+          let raw_item = preview.is_empty() || context.reason.val != ""
+          let issues = draft_sites(item, context, effects, raw_item)
+          if !issues.is_empty() {
+            out.write_string(
+              "// Unproven sites in MoonBit declaration \{index}:\n",
+            )
+          }
+          for issue in issues {
+            let ((line, offset), why) = issue
+            out.write_string(
+              "//   line \{line}: \{why} (source offset \{offset})\n",
+            )
+          }
           out.write_string("// UNPROVEN: \{entry}\n")
           for line in original.split("\n") {
             out.write_string("// | ")
@@ -1040,7 +1059,7 @@ fn publish_project(
           }
           // Some gates reject before lowering. Use the syntax printer for
           // those items and keep partial lowering only when it has a body.
-          let sketch = if preview.is_empty() || context.reason.val != "" {
+          let sketch = if raw_item {
             let raw = RustWriter::new()
             rust_print_impl(raw, item)
             raw.to_string()
@@ -1109,4 +1128,58 @@ fn without_issues(preview : String) -> String {
     ignore(parts.next())
   }
   output.to_string()
+}
+
+///|
+/// Collect draft evidence separately. A failed gate must not short-circuit
+/// the remaining passes or modify runtime choices for later declarations.
+priv struct DraftSites {
+  issues : Map[((Int32, Int32), String), Bool]
+}
+
+///|
+fn DraftSites::add(
+  self : DraftSites,
+  position : (Int32, Int32),
+  reason : String,
+) -> Unit {
+  self.issues[(position, reason)] = true
+}
+
+///|
+fn draft_sites(
+  item : @syntax.Impl,
+  context : ProjectContext,
+  effects : ProjectEffects,
+  raw_item : Bool,
+) -> Array[((Int32, Int32), String)] {
+  let sites = DraftSites::{ issues: Map([]), }
+  ignore(audited_source(item, sites=Some(sites)))
+  // A syntax-only sketch bypasses otherwise safe rewrites such as String
+  // length and wrapping addition. Check that very tree as well.
+  if raw_item {
+    ignore(project_rejection(item, sites=Some(sites)))
+  }
+  let analysis = {
+    ..context,
+    reason: Ref(""),
+    sites: Some(sites),
+    checked_slice_used: Ref(false),
+    clock_used: Ref(false),
+    map_used: Ref(false),
+    slice_used: Ref(false),
+  }
+  let calls = { ..effects, rejection: None, sites: Some(sites), }
+  let lowered = lower_project_item(item, analysis)
+  let result = @syntax.MapVisitor::visit_Impl(calls, lowered)
+  ignore(project_rejection(result, sites=Some(sites)))
+  let issues = sites.issues.keys().collect()
+  issues.sort_by(fn(a, b) { a.compare(b) })
+  issues
+}
+
+///|
+fn expr_position(expr : @syntax.Expr) -> (Int32, Int32) {
+  let start = expr.loc().start
+  (start.lnum, start.cnum)
 }

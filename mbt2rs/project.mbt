@@ -29,6 +29,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "call \{name}: \{reason}",
+        original=expr,
       )
     Apply(func=Ident(id={ name: Dot(pkg~, id~), .. }, ..), args~, loc~) if !(pkg
       is ("env" | "async") &&
@@ -37,6 +38,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "package call @\{pkg}.\{id}: no verified adapter",
+        original=expr,
       )
     // The Json value adapter accepts this pure scalar constructor only.
     Apply(
@@ -64,6 +66,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "static method \{owner}::\{label}: no verified signature and effect mapping",
+        original=expr,
       )
     Apply(
       func=Constr(
@@ -85,6 +88,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "StringBuilder: only the zero-argument constructor is supported",
+        original=expr,
       )
     Apply(
       func=Method(
@@ -98,28 +102,33 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "static method @\{pkg}.\{id}::\{label}: no verified adapter",
+        original=expr,
       )
     Apply(func=Ident(..) | Constr(..), ..) => ()
     Apply(loc~, ..) =>
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "indirect call: callee effects not proved",
+        original=expr,
       )
     DotApply(self=receiver, method_name={ name, .. }, loc~, return_self~, ..) if return_self ||
       !self.safe_method(receiver, name) =>
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         self.method_issue(receiver, name, return_self),
+        original=expr,
       )
     ArraySet(array~, loc~, ..) if !self.is_map(array) =>
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "indexed write: only owned local Map updates are proved",
+        original=expr,
       )
     ArrayAugmentedSet(loc~, ..) =>
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "compound indexed write: ownership and evaluation order not proved",
+        original=expr,
       )
     ArrayGet(array~, loc~, ..) if !self.is_text(array) &&
       !self.is_text(expr) &&
@@ -128,6 +137,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "index read: copying the element could break shared ownership",
+        original=expr,
       )
     _ => ()
   }
@@ -138,6 +148,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "local function or pipe: call effects not proved",
+        original=expr,
       )
     // The string specialisations below visit the condition and arm
     // directly. Check their source pattern here, before pushing its facts.
@@ -153,6 +164,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "pattern shadowing invalidates an outer type or effect proof",
+        original=expr,
       )
     Match(cases~, loc~, ..) if cases
       .iter()
@@ -160,6 +172,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "pattern shadowing invalidates an outer type or effect proof",
+        original=expr,
       )
     Try(catch_~, try_else~, loc~, ..) if catch_
       .iter()
@@ -171,16 +184,19 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "pattern shadowing invalidates an outer type or effect proof",
+        original=expr,
       )
     ForEach(patterns~, loc~, ..) if patterns.iter().any(p => self.shadows(p)) =>
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "pattern shadowing invalidates an outer type or effect proof",
+        original=expr,
       )
     LetMut(binder=b, loc~, ..) if self.bound_name(b.name) =>
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "pattern shadowing invalidates an outer type or effect proof",
+        original=expr,
       )
     _ => ()
   }
@@ -191,6 +207,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "assignment may copy an aliased indexed value",
+        original=expr,
       )
     DotApply(self=receiver, method_name={ name: "to_string", .. }, loc~, ..) if !self.is_text(
         receiver,
@@ -202,6 +219,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "to_string: formatter for receiver type not proved",
+        original=expr,
       )
     DotApply(self=receiver, method_name={ name: "split", .. }, args~, loc~, ..) if !self.is_text(
         receiver,
@@ -215,6 +233,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "split: requires known text and a non-empty literal separator",
+        original=expr,
       )
     _ => ()
   }
@@ -243,6 +262,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc=expr.loc()),
         "character callback shadows an outer binding",
+        original=expr,
       )
     }
     let receiver = @syntax.MapVisitor::visit_Expr(self, input)
@@ -272,6 +292,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
     return self.unsupported(
       Hole(kind=Incomplete, loc~),
       "comparison: numeric widths or character ordering not proved",
+      original=expr,
     )
   }
   if expr is MultilineString(elems~, loc~) {
@@ -293,6 +314,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "multiline interpolation: no verified expression for a fragment",
+        original=expr,
       )
     }
     return MultilineString(elems=lines, loc~)
@@ -311,6 +333,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
         return self.unsupported(
           Hole(kind=Incomplete, loc~),
           "interpolation: scalar or text formatting not proved",
+          original=expr,
         )
       }
     }
@@ -352,6 +375,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc=expr.loc()),
         "text callback shadows an outer binding",
+        original=expr,
       )
     }
     let receiver = @syntax.MapVisitor::visit_Expr(self, input)
@@ -377,6 +401,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "method receiver may be a deep copy of a shared value",
+        original=expr,
       )
     ArraySet(array~, loc~, ..) | Mutate(record=array, loc~, ..) if self.copied_receiver(
         array,
@@ -384,6 +409,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       return self.unsupported(
         Hole(kind=Incomplete, loc~),
         "mutation through an indexed alias could lose a write",
+        original=expr,
       )
     _ => ()
   }
@@ -1374,6 +1400,7 @@ priv struct ProjectContext {
   declared_types : Map[String, Bool]
   signatures : Map[String, @syntax.FunDecl]
   reason : Ref[String]
+  sites : DraftSites?
   function_params : Map[String, Array[String]]
   records : Array[(String, Array[String])]
   unit_errors : Map[String, String]
@@ -1465,6 +1492,7 @@ fn project_context(impls : @syntax.Impls) -> ProjectContext {
     external_decls: Map([]),
     signatures: Map([]),
     reason: Ref(""),
+    sites: None,
     function_params,
   }
 }
@@ -1561,6 +1589,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Type(self, ty) {
 /// The syntax-only printer appends the update after the loop body and the
 /// nobreak value after the loop. A jump can skip or wrongly enter that code.
 priv struct ProjectAudit {
+  sites : DraftSites?
   mut reject : String?
   mut breaks : Int32
   mut continues : Int32
@@ -1571,33 +1600,58 @@ impl @syntax.IterVisitor for ProjectAudit with fn visit_Expr(self, expr) {
   let before_break = self.breaks
   let before_continue = self.continues
   @syntax.IterVisitor::visit_Expr(@syntax.IterVisitor::base(self), expr)
+  // The renderer can replace an entire loop or handler. Visit the source
+  // children first, so even gaps nested inside that omitted body are listed.
+  if self.sites is Some(sites) &&
+    expr is (For(..) | While(..) | Try(..) | Break(..) | Continue(..)) &&
+    plan_control(expr).node is Unsupported(problem) {
+    sites.add(expr_position(expr), problem)
+  }
   match expr {
     // String slices were replaced by UTF-16 helpers during lowering. A
     // remaining slice has no proven Rust index width or ownership policy.
     ArrayGetSlice(..) =>
-      self.refuse("slice: no proved UTF-16 offsets or ownership")
-    Hole(..) => self.refuse("expression has no complete target representation")
+      self.refuse(
+        expr_position(expr),
+        "slice: no proved UTF-16 offsets or ownership",
+      )
+    Hole(..) =>
+      self.refuse(
+        expr_position(expr),
+        "expression has no complete target representation",
+      )
     Infix(op={ name: Ident(name="%"), .. }, rhs=Constant(c=Int(digits), ..), ..) if !digits.is_empty() &&
       digits.iter().all(fn(c) { c >= '0' && c <= '9' }) &&
       digits.iter().any(fn(c) { c != '0' }) => ()
     Infix(op={ name: Ident(name="<<" | ">>"), .. }, ..) =>
-      self.refuse("shift count is not proved in range")
+      self.refuse(expr_position(expr), "shift count is not proved in range")
     Infix(op={ name: Ident(name="/" | "%"), .. }, ..) =>
-      self.refuse("division or remainder: exceptional operands not excluded")
+      self.refuse(
+        expr_position(expr),
+        "division or remainder: exceptional operands not excluded",
+      )
     Assign(augmented_by=Some(_), ..) | Mutate(augmented_by=Some(_), ..) =>
       self.refuse(
+        expr_position(expr),
         "compound update: target width or evaluation order not proved",
       )
     Infix(op={ name: Ident(name="+"), .. }, ..) =>
       self.refuse(
+        expr_position(expr),
         "operator +: operands not proved to be integers of one width; text concatenation is unsupported",
       )
     Infix(op={ name: Ident(name="-" | "*"), .. }, ..) =>
-      self.refuse("arithmetic: no common width for wrapping operation")
+      self.refuse(
+        expr_position(expr),
+        "arithmetic: no common width for wrapping operation",
+      )
     Break(label~, ..) => {
       self.breaks += 1
       if label is Some(_) {
-        self.refuse("break label has no supported Rust target")
+        self.refuse(
+          expr_position(expr),
+          "break label has no supported Rust target",
+        )
       }
     }
     Continue(..) => self.continues += 1
@@ -1607,6 +1661,7 @@ impl @syntax.IterVisitor for ProjectAudit with fn visit_Expr(self, expr) {
         where_clause is Some(_) ||
         label is Some(_) {
         self.refuse(
+          expr_position(expr),
           "for loop: continue step, else exit or label cannot be preserved",
         )
       }
@@ -1617,16 +1672,23 @@ impl @syntax.IterVisitor for ProjectAudit with fn visit_Expr(self, expr) {
         where_clause is Some(_) ||
         label is Some(_) {
         self.refuse(
+          expr_position(expr),
           "foreach: unsupported initialisation, continuation, else or label",
         )
       }
     While(while_else~, label~, ..) =>
       if label is Some(_) ||
         (while_else is Some(_) && self.breaks > before_break) {
-        self.refuse("while: labelled control or break before else")
+        self.refuse(
+          expr_position(expr),
+          "while: labelled control or break before else",
+        )
       }
     DotApply(method_name={ name: "length", .. }, ..) =>
-      self.refuse("length: receiver size protocol not proved")
+      self.refuse(
+        expr_position(expr),
+        "length: receiver size protocol not proved",
+      )
     DotApply(
       method_name={ name: "trim" | "trim_start" | "trim_end", .. },
       args=More({ kind: Labelled({ name: "chars", .. }), .. }, tail=Empty),
@@ -1645,7 +1707,10 @@ impl @syntax.IterVisitor for ProjectAudit with fn visit_Expr(self, expr) {
     Apply(args~, ..) | DotApply(args~, ..) =>
       for arg in args {
         if !(arg.kind is Positional) {
-          self.refuse("call: labelled argument not resolved to parameter order")
+          self.refuse(
+            expr_position(expr),
+            "call: labelled argument not resolved to parameter order",
+          )
         }
       }
     _ => ()
@@ -1653,8 +1718,11 @@ impl @syntax.IterVisitor for ProjectAudit with fn visit_Expr(self, expr) {
 }
 
 ///|
-fn project_rejection(item : @syntax.Impl) -> String? {
-  let audit = ProjectAudit::{ reject: None, breaks: 0, continues: 0, }
+fn project_rejection(
+  item : @syntax.Impl,
+  sites~ : DraftSites? = None,
+) -> String? {
+  let audit = ProjectAudit::{ sites, reject: None, breaks: 0, continues: 0, }
   @syntax.IterVisitor::visit_Impl(audit, item)
   audit.reject
 }
@@ -2294,15 +2362,34 @@ fn ProjectLowering::unsupported(
   self : ProjectLowering,
   hole : @syntax.Expr,
   reason : String,
+  original? : @syntax.Expr,
 ) -> @syntax.Expr {
   if self.context.reason.val == "" {
     self.context.reason.val = reason
+  }
+  if self.context.sites is Some(sites) {
+    sites.add(expr_position(hole), reason)
+    // Keep visiting arguments of a rejected call in the diagnostic pass.
+    // Later refusals already have visited the original children.
+    if original is Some(parent) {
+      return @syntax.MapVisitor::visit_Expr(
+        @syntax.MapVisitor::base(self),
+        parent,
+      )
+    }
   }
   hole
 }
 
 ///|
-fn ProjectAudit::refuse(self : ProjectAudit, reason : String) -> Unit {
+fn ProjectAudit::refuse(
+  self : ProjectAudit,
+  position : (Int32, Int32),
+  reason : String,
+) -> Unit {
+  if self.sites is Some(sites) {
+    sites.add(position, reason)
+  }
   if self.reject is None {
     self.reject = Some(reason)
   }

@@ -6,6 +6,7 @@
 /// whole declaration, including branches that would otherwise be unreachable.
 priv struct SourceAudit {
   mut reject : String?
+  sites : DraftSites?
 }
 
 ///|
@@ -132,8 +133,9 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Expr(self, expr) {
     TemplateWriting(expr=_, template=_, is_conditional=_, loc=_) => false
     StaticAssert(asserts=_, body=_) => false
   }
-  if !supported && self.reject is None {
+  if !supported && (self.reject is None || self.sites is Some(_)) {
     self.refuse(
+      expr_position(expr),
       match expr {
         DotApply(method_name~, return_self~, ..) => {
           let issue = if return_self {
@@ -244,8 +246,9 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Impl(self, item) {
       false
     TopImport(kind=_, packages=_, loc=_, doc=_) => false
   }
-  if !supported && self.reject is None {
+  if !supported && (self.reject is None || self.sites is Some(_)) {
     self.refuse(
+      (item.loc().start.lnum, item.loc().start.cnum),
       match item {
         TopFuncDef(where_clause=Some(_), ..) =>
           "function where clause lacks a Rust constraint mapping"
@@ -280,6 +283,7 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_FunDecl(self, decl) {
   } = decl
   if !attrs.is_empty() || nocancel_ is Some(_) || error_type is MaybeError(..) {
     self.refuse(
+      (decl.loc.start.lnum, decl.loc.start.cnum),
       "function attribute, cancellation mode or conditional error type has no Rust equivalent",
     )
   }
@@ -302,6 +306,7 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_TypeDecl(self, decl) {
   } = decl
   if is_declare || !attrs.is_empty() || !deriving.is_empty() {
     self.refuse(
+      (decl.loc.start.lnum, decl.loc.start.cnum),
       "declared type, type attributes or deriving rules lack project support",
     )
   }
@@ -316,6 +321,7 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_TypeDecl(self, decl) {
     | ExtendEnum(target=_, constructors=_)
     | Record(fields=_, constr_decl=Some(_)) =>
       self.refuse(
+        (decl.loc.start.lnum, decl.loc.start.cnum),
         "extensible enum or explicit record constructor cannot be represented",
       )
   }
@@ -331,7 +337,10 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_InterpElem(self, part) {
       if interpolation_expr(fragment.source) is Some(parsed) {
         @syntax.IterVisitor::visit_Expr(self, parsed)
       } else {
-        self.refuse("could not parse interpolation as a single expression")
+        self.refuse(
+          (fragment.loc.start.lnum, fragment.loc.start.cnum),
+          "could not parse interpolation as a single expression",
+        )
       }
   }
 }
@@ -347,8 +356,9 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Type(self, ty) {
     Option(ty=_, loc=_, question_loc=_) => true
     Object(_) => false
   }
-  if !supported && self.reject is None {
+  if !supported && (self.reject is None || self.sites is Some(_)) {
     self.refuse(
+      (ty.loc().start.lnum, ty.loc().start.cnum),
       match ty {
         Any(..) => "type hole requires inference"
         Arrow(..) => "effectful function type lacks a Rust call protocol"
@@ -390,31 +400,38 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Pattern(self, pat) {
       Some("special constructor pattern is not supported")
   }
   if issue is Some(problem) {
-    self.refuse(problem)
+    self.refuse((pat.loc().start.lnum, pat.loc().start.cnum), problem)
   }
   @syntax.IterVisitor::visit_Pattern(@syntax.IterVisitor::base(self), pat)
 }
 
 ///|
-fn audited_source(item : @syntax.Impl, reason~ : Ref[String] = Ref("")) -> Bool {
-  let audit = SourceAudit::{ reject: None, }
+fn audited_source(
+  item : @syntax.Impl,
+  reason~ : Ref[String] = Ref(""),
+  sites~ : DraftSites? = None,
+) -> Bool {
+  let audit = SourceAudit::{ reject: None, sites, }
   @syntax.IterVisitor::visit_Impl(audit, item)
   if audit.reject is Some(problem) {
     reason.val = problem
-    return false
+    if sites is None {
+      return false
+    }
   }
   let evidence = LocalMapProof::{
     owner: None,
     consumed: false,
     reject: None,
     loop_depth: 0,
+    sites,
   }
   @syntax.IterVisitor::visit_Impl(evidence, item)
   if evidence.reject is Some(problem) {
     reason.val = problem
     return false
   }
-  true
+  audit.reject is None
 }
 
 ///|
@@ -433,7 +450,10 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Func(self, func) {
     loc: _,
   } = func
   if is_async is Some(_) || nocancel_ is Some(_) || !(error_type is NoErrorType) {
-    self.refuse("closure effects require a named adapter")
+    self.refuse(
+      (func.loc.start.lnum, func.loc.start.cnum),
+      "closure effects require a named adapter",
+    )
   }
   for param in parameters {
     match param {
@@ -441,7 +461,10 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Func(self, func) {
       Labelled(binder=_, ty=_)
       | Optional(binder=_, default=_, ty=_)
       | QuestionOptional(binder=_, ty=_) =>
-        self.refuse("closure parameters must be positional")
+        self.refuse(
+          (param.loc().start.lnum, param.loc().start.cnum),
+          "closure parameters must be positional",
+        )
     }
   }
   @syntax.IterVisitor::visit_Func(@syntax.IterVisitor::base(self), func)
@@ -451,7 +474,10 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Func(self, func) {
 impl @syntax.IterVisitor for SourceAudit with fn visit_ConstrDecl(self, decl) {
   let { name: _, args: _, tag, loc: _, attrs, doc: _, } = decl
   if tag is Some(_) || !attrs.is_empty() {
-    self.refuse("constructor tag or attribute would be lost")
+    self.refuse(
+      (decl.loc.start.lnum, decl.loc.start.cnum),
+      "constructor tag or attribute would be lost",
+    )
   }
   @syntax.IterVisitor::visit_ConstrDecl(@syntax.IterVisitor::base(self), decl)
 }
@@ -460,7 +486,10 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_ConstrDecl(self, decl) {
 impl @syntax.IterVisitor for SourceAudit with fn visit_FieldDecl(self, field) {
   let { name: _, ty: _, mut_: _, vis: _, loc: _, attrs, doc: _, } = field
   if !attrs.is_empty() {
-    self.refuse("field attribute would be lost")
+    self.refuse(
+      (field.loc.start.lnum, field.loc.start.cnum),
+      "field attribute would be lost",
+    )
   }
   @syntax.IterVisitor::visit_FieldDecl(@syntax.IterVisitor::base(self), field)
 }
@@ -507,20 +536,24 @@ priv struct LocalMapProof {
   mut owner : String?
   mut consumed : Bool
   mut reject : String?
+  sites : DraftSites?
   mut loop_depth : Int32
 }
 
 ///|
 impl @syntax.IterVisitor for LocalMapProof with fn visit_Type(self, ty) {
   if ty is Name(constr_id={ id: Ident(name="Map") | Dot(id="Map", ..), .. }, ..) {
-    self.refuse("Map type escapes the owned local runtime")
+    self.refuse(
+      (ty.loc().start.lnum, ty.loc().start.cnum),
+      "Map type escapes the owned local runtime",
+    )
   }
   @syntax.IterVisitor::visit_Type(@syntax.IterVisitor::base(self), ty)
 }
 
 ///|
 impl @syntax.IterVisitor for LocalMapProof with fn visit_Expr(self, e) {
-  if self.reject is Some(_) {
+  if self.reject is Some(_) && self.sites is None {
     return
   }
   match e {
@@ -570,8 +603,12 @@ impl @syntax.IterVisitor for LocalMapProof with fn visit_Expr(self, e) {
           )
         ) else {
         self.refuse(
+          expr_position(e),
           "local Map requires fresh storage and String keys with Int values",
         )
+        if self.sites is Some(_) {
+          @syntax.IterVisitor::visit_Expr(@syntax.IterVisitor::base(self), e)
+        }
         return
       }
       self.owner = Some(binder.name)
@@ -581,9 +618,15 @@ impl @syntax.IterVisitor for LocalMapProof with fn visit_Expr(self, e) {
       return
     }
     Map(..) | Constr(constr={ name: { name: "Map", .. }, .. }, ..) =>
-      self.refuse("Map construction requires a typed local owner")
+      self.refuse(
+        expr_position(e),
+        "Map construction requires a typed local owner",
+      )
     Ident(id={ name: Ident(name~), .. }, ..) if self.owner == Some(name) =>
-      self.refuse("Map reference can alias or escape its owner")
+      self.refuse(
+        expr_position(e),
+        "Map reference can alias or escape its owner",
+      )
     ArraySet(
       array=Ident(id={ name: Ident(name~), .. }, ..),
       index=Constant(c=String(_), ..),
@@ -591,7 +634,7 @@ impl @syntax.IterVisitor for LocalMapProof with fn visit_Expr(self, e) {
       ..
     ) if self.owner == Some(name) => {
       if self.consumed {
-        self.refuse("Map write after consuming iteration")
+        self.refuse(expr_position(e), "Map write after consuming iteration")
       }
       @syntax.IterVisitor::visit_Expr(self, value)
       return
@@ -614,7 +657,7 @@ impl @syntax.IterVisitor for LocalMapProof with fn visit_Expr(self, e) {
       ..
     ) if self.owner == Some(name) => {
       if self.consumed {
-        self.refuse("Map read after consuming iteration")
+        self.refuse(expr_position(e), "Map read after consuming iteration")
       }
       return
     }
@@ -631,6 +674,7 @@ impl @syntax.IterVisitor for LocalMapProof with fn visit_Expr(self, e) {
     ) if self.owner == Some(name) => {
       if self.consumed || self.loop_depth != 0 || patterns.length() != 2 {
         self.refuse(
+          expr_position(e),
           "Map iteration must consume the owner once outside a loop with two binders",
         )
       }
@@ -639,11 +683,11 @@ impl @syntax.IterVisitor for LocalMapProof with fn visit_Expr(self, e) {
       return
     }
     DotApply(method_name={ name: "copy", .. }, ..) if self.owner is Some(_) =>
-      self.refuse("Map copy may alias shared state")
+      self.refuse(expr_position(e), "Map copy may alias shared state")
     Assign(var_={ name: Ident(name~), .. }, ..) if self.owner == Some(name) =>
-      self.refuse("Map owner cannot be reassigned")
+      self.refuse(expr_position(e), "Map owner cannot be reassigned")
     Function(..) | LetFn(..) if self.owner is Some(_) =>
-      self.refuse("closure can capture the local Map owner")
+      self.refuse(expr_position(e), "closure can capture the local Map owner")
     _ => ()
   }
   let nested = e is (For(..) | ForEach(..) | While(..))
@@ -660,7 +704,10 @@ impl @syntax.IterVisitor for LocalMapProof with fn visit_Expr(self, e) {
 /// A reused spelling would make the ownership certificate ambiguous.
 impl @syntax.IterVisitor for LocalMapProof with fn visit_Binder(self, binder) {
   if self.owner == Some(binder.name) {
-    self.refuse("Map owner name is shadowed")
+    self.refuse(
+      (binder.loc.start.lnum, binder.loc.start.cnum),
+      "Map owner name is shadowed",
+    )
   }
 }
 
@@ -676,14 +723,28 @@ fn syntax_gap(node : Json) -> String {
 }
 
 ///|
-fn SourceAudit::refuse(self : SourceAudit, reason : String) -> Unit {
+fn SourceAudit::refuse(
+  self : SourceAudit,
+  position : (Int32, Int32),
+  reason : String,
+) -> Unit {
+  if self.sites is Some(sites) {
+    sites.add(position, reason)
+  }
   if self.reject is None {
     self.reject = Some(reason)
   }
 }
 
 ///|
-fn LocalMapProof::refuse(self : LocalMapProof, reason : String) -> Unit {
+fn LocalMapProof::refuse(
+  self : LocalMapProof,
+  position : (Int32, Int32),
+  reason : String,
+) -> Unit {
+  if self.sites is Some(sites) {
+    sites.add(position, reason)
+  }
   if self.reject is None {
     self.reject = Some(reason)
   }

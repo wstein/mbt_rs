@@ -1158,3 +1158,133 @@ test "WI110 draft keeps a TODO-only item next to strict Rust" {
   )
   assert_false(draft.contains("\u0000"))
 }
+
+///|
+test "WI110 draft control gaps have an executable TODO at the missing edge" {
+  let cases = [
+    (
+      "for i = 0, j = 0; i < 2; i = i + 1, j = j + 1 { n = n + 1 }", "steps must run simultaneously",
+    ),
+    (
+      "for i = 0; i < 2; i = i + 1 { continue }", "continue must execute the step",
+    ),
+    (
+      "for i = 0; i < 2; i = i + 1 { break } nobreak { n = 7 }", "break bypasses nobreak",
+    ),
+    (
+      "while n < 5 { n = n + 1; if n == 3 { break } } nobreak { n = 100 }", "break bypasses nobreak",
+    ),
+    ("outer~: while true { break }", "unrepresented control transfer"),
+    (
+      "try attempt() catch { err if err == 1 => n = 42; _ => n = 0 }", "guarded or incomplete result arm",
+    ),
+  ]
+  for pair in cases {
+    let (control, issue) = pair
+    let source = "fn compute() -> Int { let mut n = 0; " + control + "; n }"
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+    assert_eq(diagnostics.length(), 0, msg=source)
+    let draft = @mbt2rs.to_rust_project(items, source, draft=true)
+    assert_true(draft.contains("todo!(\"TODO: " + issue + "\")"), msg=draft)
+    assert_true(draft.contains("// | " + source))
+    assert_true(
+      @mbt2rs.to_rust_project(items, source).contains("compile_error!"),
+      msg=source,
+    )
+  }
+}
+
+///|
+test "WI110 draft identifies every site even after source rejection" {
+  let source =
+    #|fn inspect(n : Int, a : String, b : String) -> String {
+    #|  let x = -n
+    #|  let r = if a < b { "lt" } else { "ge" }
+    #|  let width = a.length()
+    #|  let another = b.trim().length()
+    #|  let fraction = 1.5.to_string()
+    #|  r
+    #|}
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let draft = @mbt2rs.to_rust_project(items, source, draft=true)
+  for
+    site in [
+      "line 2: unary minus", "line 3: comparison:", "line 4: length:", "line 5: length:",
+      "line 6: method to_string:",
+    ] {
+    assert_true(draft.contains("//   " + site), msg=draft)
+  }
+  assert_true(draft.contains("fn inspect("))
+}
+
+///|
+test "WI110 draft contains comment delimiters inside hints" {
+  let source =
+    #|fn closed() -> Int { defer cleanup("*/"); 3 }
+    #|fn opened() -> Int { defer cleanup("/*"); 4 }
+    #|fn later(n : Int) -> Int { -n }
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let draft = @mbt2rs.to_rust_project(items, source, draft=true)
+  assert_true(
+    draft.contains("// | fn opened() -> Int { defer cleanup(\"/*\"); 4 }"),
+  )
+  assert_true(
+    draft.contains("cleanup(\"* /\")") && draft.contains("cleanup(\"/ *\")"),
+    msg=draft,
+  )
+  assert_true(
+    draft.contains("// UNPROVEN: declaration 3, line 3: fn later: unary minus"),
+  )
+}
+
+///|
+test "WI110 draft keeps nested and repeated failures and prior unrelated reasons" {
+  let source =
+    #|fn repeated(n : Int) -> Int {
+    #|  let k = if n is 1..=4 { 1 } else { 0 }
+    #|  for i = 0, j = 0; i < 2; i = i + 1, j = j + 1 { ignore(k) }
+    #|  let x = unknown(unknown(n))
+    #|  k
+    #|}
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let draft = @mbt2rs.to_rust_project(items, source, draft=true)
+  assert_true(draft.contains("line 2: range pattern"), msg=draft)
+  assert_true(draft.contains("line 3: for has multiple steps"), msg=draft)
+  assert_true(
+    draft.contains("//   line 3: steps must run simultaneously"),
+    msg=draft,
+  )
+  assert_true(
+    draft.contains("todo!(\"TODO: steps must run simultaneously\")"),
+    msg=draft,
+  )
+  assert_eq(draft.split("//   line 4: call unknown:").count(), 3, msg=draft)
+}
+
+///|
+test "WI110 draft reports repeated effect mismatches beyond a source gap" {
+  let source =
+    #|fn wanted(x : Int, y? : Int = 0) -> Int { x }
+    #|fn uses(n : Int) -> Int {
+    #|  let a = -n
+    #|  let b = wanted()
+    #|  let c = wanted(n, 5)
+    #|  c
+    #|}
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let draft = @mbt2rs.to_rust_project(items, source, draft=true)
+  assert_true(
+    draft.contains("//   line 4: call wanted: missing required argument"),
+    msg=draft,
+  )
+  assert_true(
+    draft.contains(
+      "//   line 5: call wanted: an optional argument was passed positionally",
+    ),
+    msg=draft,
+  )
+}
