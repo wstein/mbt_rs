@@ -85,6 +85,39 @@ sed -n '3,6p' answer.mbt > original
 sed -n '/^compile_error!/,/^}"/p' "$out" | sed '1d;$s/".*//' > recovered
 cmp original recovered
 grep -Fq 'fn after() -> i32' "$out"
+# Drafts are separate and only overwrite drafts. Both modes audit the same input.
+cp "$out" strict.before
+if "$tool" project.json --draft; then exit 1; fi
+cmp strict.before "$out"
+mkdir rust/src/draft
+draft=rust/src/draft/answer.rs
+"$tool" project.json --draft 2> draft-reasons
+cmp strict.before "$out"
+cmp reasons draft-reasons
+test "$(grep -c '^// MoonBit declaration ' "$draft")" = 4
+test "$(grep -c '^// UNPROVEN:' "$draft")" = 1
+grep -Fqx "// UNPROVEN: $(sed -n 's/^answer.mbt: //p' reasons)" "$draft"
+grep -Fq 'fn finish() -> i32' "$draft"
+grep -Fq 'fn after() -> i32' "$draft"
+grep -Fqx '// |   defer cleanup("*/");' "$draft"
+if grep -Fq 'compile_error!' "$draft"; then exit 1; fi
+cp "$draft" draft.before
+"$tool" project.json --draft
+cmp draft.before "$draft"
+sed 's@src/lib.rs@src/draft/answer.rs@' project.json > bad-adapter.json
+if "$tool" bad-adapter.json --draft; then exit 1; fi
+cmp draft.before "$draft"
+cp strict.before "$draft"
+if "$tool" project.json --draft; then exit 1; fi
+cmp strict.before "$draft"
+if "$tool" project.json --draft --check; then exit 1; fi
+if "$tool" project.json --check --draft; then exit 1; fi
+printf 'handwritten\n' > "$draft"
+if "$tool" project.json --draft; then exit 1; fi
+test "$(cat "$draft")" = handwritten
+"$tool" project.json
+cmp strict.before "$out"
+cmp adapter.before rust/src/lib.rs
 if "$tool" project.json --check > failure 2>&1; then
     echo 'an unsupported declaration compiled' >&2
     exit 1

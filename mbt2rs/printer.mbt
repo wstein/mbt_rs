@@ -40,7 +40,7 @@ fn rust_todo(
 /// Both entry points share the same gate. An AST without original text
 /// can still be translated, but cannot supply the rejected source spelling.
 pub fn to_rust(impls : @syntax.Impls, source? : String) -> String {
-  publish_project(impls, source, [], [])
+  publish_project(impls, source, [], [], false)
 }
 
 ///|
@@ -851,13 +851,16 @@ fn rust_print_rust_attrs(
 /// Each rejected declaration appends one numbered cause to the optional
 /// report. Its diagnostic quotes the parser's original span inside a fenced
 /// Rust literal, including any comment delimiters in a cleanup.
+/// With draft=true, each rejected declaration gets a marked Rust sketch
+/// and the original source as line comments. The report stays identical.
 pub fn to_rust_project(
   impls : @syntax.Impls,
   source : String,
   interfaces~ : Array[@syntax.Impls] = [],
   report~ : Array[String] = [],
+  draft~ : Bool = false,
 ) -> String {
-  publish_project(impls, Some(source), interfaces, report)
+  publish_project(impls, Some(source), interfaces, report, draft)
 }
 
 ///|
@@ -866,6 +869,7 @@ fn publish_project(
   source : String?,
   interfaces : Array[@syntax.Impls],
   report : Array[String],
+  draft : Bool,
 ) -> String {
   let document = match source {
     Some(text) => {
@@ -1026,9 +1030,28 @@ fn publish_project(
               notes.notes[notes.next].1 < decl.stop {
           notes.next += 1
         }
-        out.write_string(
-          rejected_source(doc.span(decl.start, decl.stop), entry),
-        )
+        let original = doc.span(decl.start, decl.stop)
+        if draft {
+          out.write_string("// UNPROVEN: \{entry}\n")
+          for line in original.split("\n") {
+            out.write_string("// | ")
+            out.write_string(line.to_owned())
+            out.write_char('\n')
+          }
+          // Some gates reject before lowering. Use the syntax printer for
+          // those items and keep partial lowering only when it has a body.
+          let sketch = if preview.is_empty() || context.reason.val != "" {
+            let raw = RustWriter::new()
+            rust_print_impl(raw, item)
+            raw.to_string()
+          } else {
+            preview
+          }
+          out.write_string(without_issues(sketch))
+          out.write_char('\n')
+        } else {
+          out.write_string(rejected_source(original, entry))
+        }
       } else {
         let escaped = entry
           .replace_all(old="\\", new="\\\\")
@@ -1074,4 +1097,16 @@ fn preview_issue(preview : String) -> String {
   let parts = preview.split("\u0000")
   ignore(parts.next())
   parts.next().unwrap().to_owned()
+}
+
+///|
+/// Remove complete marker pairs from a sketch after the strict decision.
+fn without_issues(preview : String) -> String {
+  let parts = preview.split("\u0000")
+  let output = StringBuilder()
+  while parts.next() is Some(text) {
+    output.write_string(text.to_owned())
+    ignore(parts.next())
+  }
+  output.to_string()
 }

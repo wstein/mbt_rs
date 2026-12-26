@@ -6,13 +6,7 @@ fn preview_rust(impls : @syntax.Impls) -> String {
     rust_print_impl(buf, impl_)
     buf.write_char('\n')
   }
-  let parts = buf.to_string().split("\u0000")
-  let output = StringBuilder()
-  while parts.next() is Some(text) {
-    output.write_string(text.to_owned())
-    ignore(parts.next())
-  }
-  output.to_string()
+  without_issues(buf.to_string())
 }
 
 ///|

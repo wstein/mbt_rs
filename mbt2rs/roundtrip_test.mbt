@@ -1061,3 +1061,100 @@ test "WI110 reasons identify the rejected form without printer output" {
     assert_true(ast.contains(entry + ", original source unavailable"), msg=ast)
   }
 }
+
+///|
+test "WI110 draft keeps strict causes and translates unproven items in place" {
+  let source =
+    #|fn before() -> Int { 42 }
+    #|fn neg(x : Int) -> Int { -x }
+    #|fn join(s : String) -> String { s + ".dirty" }
+    #|fn missing() -> Int { // "# */
+    #|  ... }
+    #|fn after() -> Int { 7 }
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let report : Array[String] = []
+  let strict = @mbt2rs.to_rust_project(items, source, report~)
+  let reasons : Array[String] = []
+  let draft = @mbt2rs.to_rust_project(items, source, draft=true, report=reasons)
+  assert_eq(report.length(), 3, msg=strict)
+  assert_eq(reasons, report)
+  assert_eq(strict.split("compile_error!(").count(), 4)
+  assert_false(strict.contains("// UNPROVEN:"))
+  assert_eq(draft.split("// MoonBit declaration ").count(), 6)
+  assert_eq(draft.split("// UNPROVEN: ").count(), 4)
+  for entry in report {
+    assert_true(draft.contains("// UNPROVEN: " + entry + "\n"), msg=draft)
+  }
+  assert_true(
+    draft.contains("// | fn missing() -> Int { // \"# */\n// |   ... }"),
+    msg=draft,
+  )
+  for name in ["before", "neg", "join", "missing", "after"] {
+    assert_eq(
+      draft.split("fn " + name + "(").count(),
+      if name is ("before" | "after") {
+        2
+      } else {
+        3
+      },
+      msg=draft,
+    )
+  }
+  assert_true(
+    draft.contains("fn neg(x: i32) -> i32") &&
+    draft.contains("fn join(s: String) -> String"),
+    msg=draft,
+  )
+  assert_false(
+    draft.contains("compile_error!") || draft.contains("\u0000"),
+    msg=draft,
+  )
+  assert_eq(strict, @mbt2rs.to_rust_project(items, source))
+}
+
+///|
+test "WI110 draft refuses mismatched source and preserves a printer gap" {
+  let source = "fn wide() -> Unit { let x = 1N; ignore(x) }"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let draft = @mbt2rs.to_rust_project(items, source, draft=true)
+  assert_true(
+    draft.contains(
+      "// UNPROVEN: declaration 1, line 1: fn wide: printer: BigInt literal",
+    ),
+    msg=draft,
+  )
+  assert_true(
+    draft.contains("// | " + source) && draft.contains("fn wide()"),
+    msg=draft,
+  )
+  assert_false(draft.contains("\u0000"))
+  let other = "fn other() -> Int { 5 }"
+  let mismatch = @mbt2rs.to_rust_project(items, other, draft=true)
+  assert_true(mismatch.contains("compile_error!") && mismatch.contains(other))
+  assert_false(mismatch.contains("fn wide()"))
+}
+
+///|
+test "WI110 draft keeps a TODO-only item next to strict Rust" {
+  let source =
+    #|using @pkg { named }
+    #|fn safe(x : Int) -> Int { x + 1 }
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let report : Array[String] = []
+  let draft = @mbt2rs.to_rust_project(items, source, draft=true, report~)
+  assert_eq(report.length(), 1, msg=draft)
+  assert_true(
+    draft.contains(
+      "// UNPROVEN: " + report[0] + "\n// | using @pkg { named }\n/* TODO(",
+    ),
+    msg=draft,
+  )
+  assert_true(
+    draft.contains("fn safe(x: i32) -> i32") && draft.contains("wrapping_add"),
+    msg=draft,
+  )
+  assert_false(draft.contains("\u0000"))
+}

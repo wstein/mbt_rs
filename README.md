@@ -94,6 +94,27 @@ declaration order. A reason names one blocker; another may surface after a fix.
 The AST-only `to_rust(items)` checks the same fields. It identifies
 a rejected declaration by number and states that its source is unavailable.
 
+### Rust drafts for manual porting
+
+Create `src/draft/` beside `src/generated/` in the Rust crate. Use the same
+manifest and add `--draft` to write the draft files there.
+
+```sh
+moon run --target native cmd/mbt2rs-project -- /path/to/project.json --draft
+```
+
+The default stays strict. The draft uses the same checks and stderr report.
+At every rejected declaration, `// UNPROVEN:` gives the first blocking reason.
+The `// | ` lines preserve the MoonBit declaration, followed by a Rust sketch
+or a TODO where the printer has no translation. Review the whole marked
+declaration. Draft Rust can fail to compile or behave differently.
+
+The command replaces only files with its draft header in `src/draft/`.
+Keep manual edits in separate files. Use `--check` with strict generation.
+In the library, request a draft with
+`@mbt2rs.to_rust_project(items, source, draft=true, report~)`.
+A source and syntax tree mismatch still produces a hard error.
+
 ### Quality Report
 
 ```bash

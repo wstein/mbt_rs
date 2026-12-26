@@ -36,16 +36,24 @@ async fn exact_file(root : String, path : String) -> String {
   full
 }
 
-async fn output_allowed(path : String) -> Unit {
+async fn output_allowed(path : String, header : String) -> Unit {
   let kind = Some(@fs.kind(path, follow_symlink=false)) catch { _ => None }
   if kind is Some(value) {
-    guard value == Regular && @fs.read_text(path).has_prefix(marker) else {
+    guard value == Regular && @fs.read_text(path).has_prefix(header) else {
       raise Refused("refusing to overwrite a non-generated file: \{path}")
     }
   }
 }
 
-async fn generate(config : String, run_check : Bool) -> Unit {
+priv enum Mode {
+  Strict
+  Check
+  Draft
+}
+
+async fn generate(config : String, mode : Mode) -> Unit {
+  let draft = mode is Draft
+  let run_check = mode is Check
   let absolute = @fs.realpath(config)
   let components = absolute.split("/").collect()
   let basename = components[components.length() - 1]
@@ -55,14 +63,21 @@ async fn generate(config : String, run_check : Bool) -> Unit {
     raise Refused("provide a relative crate_dir and at least one source")
   }
   let crate_dir = "\{root}/\{project.crate_dir}"
-  let generated = "\{crate_dir}/src/generated"
+  let directory = if draft { "draft" } else { "generated" }
+  let header = if draft {
+    "// DRAFT by mbt2rs-project. Review each UNPROVEN declaration before use.\n"
+  } else {
+    marker
+  }
+  let generated = "\{crate_dir}/src/\{directory}"
   guard @fs.kind(generated, follow_symlink=false) == Directory &&
     @fs.realpath(generated) == generated else {
-    raise Refused("create an ordinary crate src/generated directory first")
+    raise Refused("create an ordinary crate src/\{directory} directory first")
   }
   for adapter in project.adapters {
-    guard !adapter.has_prefix("src/generated/") else {
-      raise Refused("adapters must be outside src/generated")
+    guard !adapter.has_prefix("src/generated/") &&
+      !(draft && adapter.has_prefix("src/draft/")) else {
+      raise Refused("adapters must be outside output directories")
     }
     ignore(exact_file(crate_dir, adapter))
   }
@@ -94,10 +109,10 @@ async fn generate(config : String, run_check : Bool) -> Unit {
     guard errors.is_empty() else {
       raise Refused("\{source.input}: \{errors.length()} MoonBit parser errors")
     }
-    output_allowed("\{generated}/\{source.output}")
+    output_allowed("\{generated}/\{source.output}", header)
     let report : Array[String] = []
-    outputs[source.output] = marker +
-      @mbt2rs.to_rust_project(impls, original, interfaces~, report~)
+    outputs[source.output] = header +
+      @mbt2rs.to_rust_project(impls, original, interfaces~, report~, draft~)
     for reason in report {
       @stdio.stderr.text.write("\{source.input}: \{reason}\n")
     }
@@ -114,7 +129,7 @@ async fn generate(config : String, run_check : Bool) -> Unit {
       defer file.close()
       file.write(@utf8.encode(rust)[:])
     }
-    output_allowed(path)
+    output_allowed(path, header)
     @fs.rename(temporary, path, replace=true)
     pending = false
     println(path)
@@ -127,9 +142,10 @@ async fn generate(config : String, run_check : Bool) -> Unit {
 async fn main {
   try {
     match @env.args()[1:] {
-      [config] => generate(config, false)
-      [config, "--check"] => generate(config, true)
-      _ => raise Refused("usage: mbt2rs-project MANIFEST.json [--check]")
+      [config] => generate(config, Strict)
+      [config, "--check"] => generate(config, Check)
+      [config, "--draft"] => generate(config, Draft)
+      _ => raise Refused("usage: mbt2rs-project MANIFEST.json [--check | --draft]")
     }
   } catch {
     Refused(message) => {
