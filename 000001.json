@@ -1,0 +1,14 @@
+{
+  "commits": [
+    "8593a188b4459f904a26b5de879b282d57a71b8e",
+    "512b47cc42fd8235c7eac527a2f82293918ca47e"
+  ],
+  "head": "8593a188b4459f904a26b5de879b282d57a71b8e",
+  "id": "YSVQHSJYZN5E3",
+  "review": {
+    "head": "8593a188b4459f904a26b5de879b282d57a71b8e",
+    "reviewer": "claude-rev-mbt",
+    "verdict": "clear"
+  },
+  "v": 1
+}
