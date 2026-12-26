@@ -141,12 +141,25 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Expr(self, expr) {
           } else if method_name.name is ("to_upper" | "to_lower") {
             "case conversion rules may differ between runtimes"
           } else {
-            "a call on an indexed copy may lose writes"
+            match method_name.name {
+              "push"
+              | "pop"
+              | "clear"
+              | "set"
+              | "remove"
+              | "sort"
+              | "reverse" => "a call on an indexed copy may lose writes"
+              _ => "indexed element type not verified for method lookup"
+            }
           }
           "method \{method_name.name}: " + issue
         }
-        Mutate(..) =>
-          "compound field update or indexed receiver may mutate a copy"
+        Mutate(augmented_by=Some(_), ..) =>
+          "compound field update: evaluation order not verified"
+        Mutate(..) => "indexed field update may mutate a copy"
+        Unary(..) => "unary minus has no verified wrapping semantics"
+        While(..) => "labelled while has no verified Rust jump target"
+        Guard(..) => "guard! has no verified failure semantics"
         ArraySet(..) => "indexed update may mutate a copy"
         Try(..) =>
           "try requires a non-raising body and unguarded catch-all error arms"
@@ -349,28 +362,35 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Type(self, ty) {
 
 ///|
 impl @syntax.IterVisitor for SourceAudit with fn visit_Pattern(self, pat) {
-  let supported = match pat {
-    Alias(pat=_, alias_=_, loc=_) => true
-    Any(loc=_) => true
-    Array(pats=_, loc=_) => true
-    Constant(c=_, loc=_) => true
-    Constraint(pat=_, ty=_, loc=_) => true
-    Constr(constr=_, args=_, is_open~, loc=_) => !is_open
-    ConstrAny(type_name=_, loc=_) => false
-    ConstrUnknown(type_name=_, loc=_) => false
-    Or(pat1=_, pat2=_, loc=_) => true
-    Tuple(pats=_, loc=_) => true
-    Var(_) => true
-    Record(fields=_, is_closed=_, loc=_) => true
-    Map(elems=_, is_closed=_, loc=_) => false
-    Range(lhs=_, rhs=_, kind=_, loc=_) => false
-    With(pat=_, bindings=_, loc=_) => false
-    SpecialConstr(binder=_, args=_, loc=_) => false
+  let issue : String? = match pat {
+    Alias(pat=_, alias_=_, loc=_) => None
+    Any(loc=_) => None
+    Array(pats=_, loc=_) => None
+    Constant(c=_, loc=_) => None
+    Constraint(pat=_, ty=_, loc=_) => None
+    Constr(constr=_, args=_, is_open~, loc=_) =>
+      if is_open {
+        Some("open constructor pattern is not supported")
+      } else {
+        None
+      }
+    ConstrAny(type_name=_, loc=_) =>
+      Some("constructor wildcard pattern is not supported")
+    ConstrUnknown(type_name=_, loc=_) =>
+      Some("unknown constructor pattern is not supported")
+    Or(pat1=_, pat2=_, loc=_) => None
+    Tuple(pats=_, loc=_) => None
+    Var(_) => None
+    Record(fields=_, is_closed=_, loc=_) => None
+    Map(elems=_, is_closed=_, loc=_) => Some("map pattern is not supported")
+    Range(lhs=_, rhs=_, kind=_, loc=_) => Some("range pattern is not supported")
+    With(pat=_, bindings=_, loc=_) =>
+      Some("pattern with extra bindings is not supported")
+    SpecialConstr(binder=_, args=_, loc=_) =>
+      Some("special constructor pattern is not supported")
   }
-  if !supported && self.reject is None {
-    self.refuse(
-      "pattern uses an unsupported binding, open constructor or range",
-    )
+  if issue is Some(problem) {
+    self.refuse(problem)
   }
   @syntax.IterVisitor::visit_Pattern(@syntax.IterVisitor::base(self), pat)
 }

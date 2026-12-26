@@ -1012,3 +1012,52 @@ test "WI110 reasons distinguish source, effects and a printer blocker without lo
     msg=rust,
   )
 }
+
+///|
+test "WI110 reasons identify the rejected form without printer output" {
+  let cases = [
+    (
+      "fn big() -> Unit { let x = 1N; println(\"hi\"); ignore(x) }", "BigInt literal has no built-in Rust type",
+    ),
+    (
+      "fn read(lines : Array[String]) -> String { lines[0].trim() }", "method trim: indexed element type not verified",
+    ),
+    (
+      "fn write(lines : Array[Array[Int]]) -> Unit { lines[0].push(1) }", "indexed copy may lose writes",
+    ),
+    ("fn sum(x : Int,y : Int) -> Int { x + y }", ""),
+    ("fn join(s : String) -> String { s + \".dirty\" }", "text concatenation"),
+    ("fn neg(x : Int) -> Int { -x }", "unary minus"),
+    ("fn guarded(x : Bool) -> Unit { guard! x else { return }; () }", "guard!"),
+    ("fn dec(v : Context) -> Unit { v.count -= 1 }", "compound field update"),
+    (
+      "fn change(xs : Array[Context]) -> Unit { xs[0].count = 1 }", "indexed field update",
+    ),
+    ("fn between(x : Int) -> Bool { x is 1..=4 }", "range pattern"),
+    (
+      "fn socket(s : @socket.Tcp) -> Unit { s.read() }", "no verified Rust mapping for the receiver type",
+    ),
+    ("fn labelled() -> Unit { outer~: while true { break } }", "labelled while"),
+  ]
+  for pair in cases {
+    let (source, expected) = pair
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+    assert_eq(diagnostics.length(), 0, msg=source)
+    let report : Array[String] = []
+    let rust = @mbt2rs.to_rust_project(items, source, report~)
+    if expected.is_empty() {
+      assert_true(report.is_empty() && rust.contains("wrapping_add"), msg=rust)
+      continue
+    }
+    assert_eq(report.length(), 1, msg=rust)
+    let entry = report[0]
+    assert_true(entry.contains(expected), msg=entry)
+    assert_false(
+      entry.contains("\n") || entry.contains("\"") || entry.contains("TODO"),
+      msg=entry,
+    )
+    assert_true(rust.contains(entry + "\n" + source), msg=rust)
+    let ast = @mbt2rs.to_rust(items)
+    assert_true(ast.contains(entry + ", original source unavailable"), msg=ast)
+  }
+}

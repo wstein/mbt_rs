@@ -1030,8 +1030,13 @@ fn publish_project(
           rejected_source(doc.span(decl.start, decl.stop), entry),
         )
       } else {
+        let escaped = entry
+          .replace_all(old="\\", new="\\\\")
+          .replace_all(old="\"", new="\\\"")
+          .replace_all(old="\n", new="\\n")
+          .replace_all(old="\r", new="\\r")
         out.write_string(
-          "compile_error!(\"untranslated MoonBit: \{entry}, original source unavailable for declaration \{index}\");\n",
+          "compile_error!(\"untranslated MoonBit: \{escaped}, original source unavailable for declaration \{index}\");\n",
         )
       }
     } else {

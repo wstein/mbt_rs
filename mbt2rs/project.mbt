@@ -1588,7 +1588,11 @@ impl @syntax.IterVisitor for ProjectAudit with fn visit_Expr(self, expr) {
       self.refuse(
         "compound update: target width or evaluation order not proved",
       )
-    Infix(op={ name: Ident(name="+" | "-" | "*"), .. }, ..) =>
+    Infix(op={ name: Ident(name="+"), .. }, ..) =>
+      self.refuse(
+        "operator +: operands not proved to be integers of one width; text concatenation is unsupported",
+      )
+    Infix(op={ name: Ident(name="-" | "*"), .. }, ..) =>
       self.refuse("arithmetic: no common width for wrapping operation")
     Break(label~, ..) => {
       self.breaks += 1
@@ -2355,7 +2359,7 @@ fn ProjectLowering::method_issue(
     return prefix + "no verified Rust mapping on String"
   }
   if receiver.is_empty() || receiver.has_prefix("$") {
-    return prefix + "receiver type unavailable for method lookup"
+    return prefix + "no verified Rust mapping for the receiver type"
   }
   prefix + "no verified Rust mapping on " + receiver
 }
