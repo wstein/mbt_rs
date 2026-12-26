@@ -367,7 +367,22 @@ pub fn rust_print_expr(
 
     // Let bindings
     Let(pattern~, expr~, body~, ..) => {
-      buf.write_string("let ")
+      if expr
+        is Apply(
+          func=Constr(
+            constr={
+              name: { name: "StringBuilder", .. },
+              extra_info: NoExtraInfo,
+              ..
+            },
+            ..
+          ),
+          ..
+        ) {
+        buf.write_string("let mut ")
+      } else {
+        buf.write_string("let ")
+      }
       // Handle type-annotated patterns: let x : T = ... => let x: T = ...
       match pattern {
         Constraint(pat~, ty~, ..) => {
@@ -506,6 +521,17 @@ pub fn rust_print_expr(
       rust_print_type_name(buf, type_name)
       buf.write_string("::")
       buf.write_string(method_name.name)
+    }
+    DotApply(
+      self~,
+      method_name={ name: "to_int", .. },
+      args~,
+      return_self=false,
+      ..
+    ) if args.is_empty() => {
+      buf.write_char('(')
+      rust_print_expr(buf, self)
+      buf.write_string(" as i32)")
     }
     DotApply(self~, method_name~, args~, return_self~, ..) => {
       rust_print_expr(buf, self)

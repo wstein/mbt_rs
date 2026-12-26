@@ -196,3 +196,13 @@ test "an explicit method receiver belongs in an inherent implementation" {
     ["impl Point {", "fn x(self: Point) -> i32", "self.x"],
   )
 }
+
+///|
+test "string and array parameters use distinct iteration protocols" {
+  let source = "fn each(s : String, xs : Array[Int]) -> Unit { for c in s { println(c) }; for n in xs { println(n) } }"
+  let (items, errors) = @moonbitlang/parser.parse_string(source)
+  assert_eq(errors.length(), 0)
+  let output = @mbt2rs.to_rust_project(items, source)
+  assert_true(output.contains("for c in s.chars()"))
+  assert_true(output.contains("for n in xs {"))
+}

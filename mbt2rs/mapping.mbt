@@ -127,7 +127,7 @@ pub fn rust_lookup_method(method_name : String) -> String {
     "floor" => "floor"
     "ceil" => "ceil"
     "round" => "round"
-    "to_int" => "try_into().unwrap_or(0)"
+    "write_char" => "push"
     "to_double" => "into"
     // === Clone / copy ===
     "copy" => "clone"

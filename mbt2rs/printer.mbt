@@ -755,7 +755,7 @@ pub fn to_rust_project(impls : @syntax.Impls, source : String) -> String {
     index += 1
     let loc = item.loc()
     let buf = StringBuilder::StringBuilder()
-    rust_print_impl(buf, item, project=true)
+    rust_print_impl(buf, project_loops(item), project=true)
     let preview = buf.to_string()
     out.write_string(
       "// MoonBit declaration \{index}, line \{loc.start.lnum}\n",
