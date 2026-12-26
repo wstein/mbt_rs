@@ -41,6 +41,16 @@ test "CI scheduling comparison" {
   runs.due = 10L
   runs.settle(500L)
   println("OBS " + runs.due.to_string() + " " + runs.seen.length().to_string())
+  let docs : Array[Json] = [
+    {"command":"ci","read":false,"error":"bad🌊"},
+    {"command":"ci","read":true,"branch":"topic","commits":[]},
+    {"command":"ci","read":true,"branch":"","commits":[],"error":null},
+    {"command":"other","read":true,"branch":"ignored","commits":[]},
+  ]
+  for document in docs {
+    runs.finish(document, 510L)
+    println("OBS " + runs.why + "|" + runs.branch + "|" + runs.head + "|" + (runs.read_at > 0.0).to_string() + "|" + runs.due.to_string())
+  }
 }
 MBT
 (
@@ -48,11 +58,11 @@ MBT
     moon test --target native --filter 'CI scheduling comparison' .
 ) > "$tmp/log"
 grep '^OBS ' "$tmp/log" > "$tmp/moon"
-test "$(wc -l < "$tmp/moon")" = 13
+test "$(wc -l < "$tmp/moon")" = 17
 cat "$(dirname "$0")/json-support.rs" > "$tmp/compare.rs"
-sed -n '1,/^\/\/ MoonBit declaration 6,/p' "$generated/ci.rs" >> "$tmp/compare.rs"
+sed -n '1,/^\/\/ MoonBit declaration 7,/p' "$generated/ci.rs" >> "$tmp/compare.rs"
 cat >> "$tmp/compare.rs" <<'RS'
-use Json::Fields as Object;
+use Json::{Fields as Object, Null};
 fn main() {
     let mut runs = CiRuns::new(None);
     for (head, now, loading) in [
@@ -89,6 +99,15 @@ fn main() {
     runs.due = 10;
     runs.settle(500);
     println!("OBS {} {}", runs.due, runs.seen.len());
+    for document in [
+        Json::Fields(BTreeMap::from([("command".into(), Json::string("ci")), ("read".into(), Json::boolean(false)), ("error".into(), Json::string("bad🌊"))])),
+        Json::Fields(BTreeMap::from([("command".into(), Json::string("ci")), ("read".into(), Json::boolean(true)), ("branch".into(), Json::string("topic")), ("commits".into(), Json::array([]))])),
+        Json::Fields(BTreeMap::from([("command".into(), Json::string("ci")), ("read".into(), Json::boolean(true)), ("branch".into(), Json::string("")), ("commits".into(), Json::array([])), ("error".into(), Null)])),
+        Json::Fields(BTreeMap::from([("command".into(), Json::string("other")), ("read".into(), Json::boolean(true)), ("branch".into(), Json::string("ignored")), ("commits".into(), Json::array([]))])),
+    ] {
+        runs.finish(document,510);
+        println!("OBS {}|{}|{}|{}|{}", runs.why, runs.branch, runs.head, runs.read_at > 0.0, runs.due);
+    }
 }
 RS
 rustc --edition 2024 "$tmp/compare.rs" -o "$tmp/compare"

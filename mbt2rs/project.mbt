@@ -35,6 +35,63 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       }
     }
   }
+  if expr
+    is Try(
+      body=DotApply(
+        self=ArrayGetSlice(
+          array=Ident(id={ name: Ident(name~), .. }, ..) as value,
+          start_index=None,
+          end_index=Some(
+            DotApply(
+              self=DotApply(
+                self=Ident(id={ name: Ident(name=other), .. }, ..),
+                method_name={ name: "length", .. },
+                args=Empty,
+                ..
+              ),
+              method_name={ name: "min", .. },
+              args=More({ value: limit, .. }, tail=Empty),
+              ..
+            ),
+          ),
+          ..
+        ),
+        method_name={ name: "to_owned", .. },
+        args=Empty,
+        ..
+      ),
+      catch_~,
+      try_else~,
+      has_try~,
+      try_loc~,
+      catch_loc~,
+      else_loc~,
+      loc~,
+    ) &&
+    name == other {
+    self.context.checked_slice_used.val = true
+    let body = rust_method(value, "mbt_prefix", [
+      @syntax.MapVisitor::visit_Expr(self, limit),
+    ])
+    let handlers = catch_.map(fn(c) {
+      let result = @syntax.MapVisitor::visit_Expr(self, c.body)
+      if result is Constant(c=String(_), ..) {
+        { ..c, body: rust_method(result, "to_owned", []), }
+      } else {
+        { ..c, body: result, }
+      }
+    })
+    return Try(
+      body~,
+      catch_=handlers,
+      try_else~,
+      has_try~,
+      try_loc~,
+      catch_loc~,
+      else_loc~,
+      loc~,
+    )
+  }
   let mapped = @syntax.MapVisitor::visit_Expr(
     @syntax.MapVisitor::base(self),
     expr,
@@ -43,6 +100,21 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
     ignore(self.iter_vars.pop())
   }
   match mapped {
+    Mutate(
+      record=Ident(id={ name: Ident(name~), .. }, ..) as receiver,
+      accessor=Label(label),
+      field=Constant(c=String(_), ..) as value,
+      augmented_by=None,
+      loc~,
+    ) if self.records.contains(name) &&
+      self.context.string_fields.contains((self.records[name], label.name)) =>
+      Mutate(
+        record=receiver,
+        accessor=Label(label),
+        field=rust_method(value, "to_owned", []),
+        augmented_by=None,
+        loc~,
+      )
     Apply(
       func=Ident(id={ name: Dot(pkg="async" | "env", id="now"), .. }, ..),
       args~,
@@ -230,7 +302,11 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
         let i = index
         index += 1
         if arg.value is Ident(id={ name: Ident(name=param), .. }, ..) &&
-          (self.strings.contains(param) || self.iter_vars.contains(param)) {
+          (
+            self.strings.contains(param) ||
+            self.iter_vars.contains(param) ||
+            self.records.get(param) == Some("Json")
+          ) {
           { ..arg, value: rust_method(arg.value, "clone", []), }
         } else if i < types.length() &&
           types[i] == "String" &&
@@ -474,6 +550,7 @@ fn interpolation_expr(source : String) -> @syntax.Expr? {
 
 ///|
 priv struct ProjectContext {
+  checked_slice_used : Ref[Bool]
   clock_used : Ref[Bool]
   map_used : Ref[Bool]
   shared_records : Array[String]
@@ -544,6 +621,7 @@ fn project_context(impls : @syntax.Impls) -> ProjectContext {
     records,
     unit_errors,
     slice_used: Ref(false),
+    checked_slice_used: Ref(false),
     clock_used: Ref(false),
     map_used: Ref(false),
     owned_fields,

@@ -581,6 +581,11 @@ pub fn rust_print_expr(
       rust_print_arguments(buf, args)
       buf.write_char(')')
     }
+    DotApply(self~, method_name={name:"to_double",..}, args=Empty,return_self=false,..) => {
+      buf.write_char('(')
+      rust_print_expr(buf,self)
+      buf.write_string(" as f64)")
+    }
     DotApply(self~, method_name~, args~, return_self~, ..) => {
       rust_print_expr(buf, self)
       buf.write_char('.')

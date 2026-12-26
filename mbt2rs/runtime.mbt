@@ -36,3 +36,22 @@ let clock_runtime : String =
   #|        Err(error) => -(error.duration().as_millis() as i64),
   #|    }
   #|}
+
+///|
+/// A prefix constrained by length still needs a checked conversion when a
+/// UTF-16 boundary splits a scalar. Keep failure available to the catch arm.
+let checked_slice_runtime : String =
+  #|trait MbtPrefix {
+  #|    fn mbt_prefix(&self, limit: usize) -> Result<Self, ()> where Self: Sized;
+  #|}
+  #|impl MbtPrefix for String {
+  #|    fn mbt_prefix(&self, limit: usize) -> Result<Self, ()> {
+  #|        let units: Vec<_> = self.encode_utf16().take(limit).collect();
+  #|        String::from_utf16(&units).map_err(|_| ())
+  #|    }
+  #|}
+  #|impl<T: Clone> MbtPrefix for Vec<T> {
+  #|    fn mbt_prefix(&self, limit: usize) -> Result<Self, ()> {
+  #|        Ok(self[..self.len().min(limit)].to_vec())
+  #|    }
+  #|}

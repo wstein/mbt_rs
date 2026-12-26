@@ -852,6 +852,7 @@ pub fn to_rust_project(impls : @syntax.Impls, source : String) -> String {
   let mut emitted_slice = false
   let mut emitted_map = false
   let mut emitted_clock = false
+  let mut emitted_prefix = false
   let context = project_context(impls)
   for item in impls {
     index += 1
@@ -864,6 +865,11 @@ pub fn to_rust_project(impls : @syntax.Impls, source : String) -> String {
       shared=context.shared_records,
     )
     let preview = buf.to_string()
+    if context.checked_slice_used.val && !emitted_prefix {
+      emitted_prefix=true
+      out.write_string(checked_slice_runtime)
+      out.write_char('\n')
+    }
     if context.clock_used.val && !emitted_clock {
       emitted_clock=true
       out.write_string(clock_runtime)
