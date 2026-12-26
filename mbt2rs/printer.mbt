@@ -46,8 +46,22 @@ pub fn to_rust(impls : @syntax.Impls) -> String {
 fn rust_print_impl(buf : StringBuilder, impl_ : @syntax.Impl, project~ : Bool = false) -> Unit {
   match impl_ {
     TopFuncDef(fun_decl~, decl_body~, ..) => {
+      if fun_decl.type_name is Some(owner) {
+        buf.write_string("impl ")
+        rust_print_type_name(buf, owner)
+        buf.write_string(" {\n")
+        rust_print_indent(buf, 1)
+      }
       rust_print_fun_decl(buf, fun_decl)
-      rust_print_decl_body(buf, decl_body, result=if project { fun_decl.return_type } else { None })
+      rust_print_decl_body(
+        buf,
+        decl_body,
+        result=if project { fun_decl.return_type } else { None },
+        indent=if fun_decl.type_name is Some(_) { 1 } else { 0 },
+      )
+      if fun_decl.type_name is Some(_) {
+        buf.write_string("\n}")
+      }
     }
     TopTypeDef(type_decl) => rust_print_type_decl(buf, type_decl)
     TopLetDef(binder~, ty~, expr~, vis~, is_constant~, attrs~, doc~, ..) => {
@@ -245,11 +259,6 @@ fn rust_print_fun_decl(buf : StringBuilder, decl : @syntax.FunDecl) -> Unit {
   match decl.is_async {
     Some(_) => buf.write_string("async fn ")
     None => buf.write_string("fn ")
-  }
-  match decl.type_name {
-    // Self:: method syntax not applicable at top level in Rust
-    Some(_) => ()
-    None => ()
   }
   buf.write_string(rust_convert_name(decl.name.name))
   rust_print_quantifiers(buf, decl.quantifiers)
