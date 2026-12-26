@@ -230,3 +230,27 @@ test "length of a non-BMP literal counts UTF-16 code units" {
   let rust = @mbt2rs.to_rust_project(items, source)
   assert_true(rust.contains("encode_utf16().count()"),msg=rust)
 }
+
+///|
+test "an imported async signature resolves a labelled default and a caught result" {
+  let api = "pub async fn query(root : String, stale~ : Bool = false) -> String { abort(\"interface only\") }"
+  let source = "pub async fn run(root : String) -> String { query(root, stale=true) catch { _ => root } }"
+  let (items, errors) = @moonbitlang/parser.parse_string(source)
+  let (imports, reports) = @moonbitlang/parser.parse_string(api)
+  assert_eq(errors.length()+reports.length(), 0)
+  let rust = @mbt2rs.to_rust_project(items, source, interfaces=[imports])
+  assert_true(rust.contains("Some(true)).await"), msg=rust)
+  assert_true(rust.contains("Err("),msg=rust)
+  assert_false(rust.contains("interface only"))
+}
+
+///|
+test "defer on a receiver must also run when the future is dropped" {
+  let source = "fn Gate::release(self : Gate) { defer { self.busy = false }; return }"
+  let (items, errors) = @moonbitlang/parser.parse_string(source)
+  assert_eq(errors.length(),0)
+  let rust = @mbt2rs.to_rust_project(items, source)
+  assert_true(rust.contains("std::ops::Drop"),msg=rust)
+  assert_true(rust.contains("fn release(&mut self)"),msg=rust)
+  assert_true(rust.contains(".busy = false"),msg=rust)
+}

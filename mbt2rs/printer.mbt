@@ -228,6 +228,10 @@ fn rust_body_has_mutation(body : @syntax.DeclBody) -> Bool {
 /// Check if an expression contains mutation (shallow check).
 fn rust_expr_has_mutation(expr : @syntax.Expr) -> Bool {
   match expr {
+    Defer(expr~, body~, ..) =>
+      rust_expr_has_mutation(expr) || rust_expr_has_mutation(body)
+    DotApply(self~, method_name={ name: "$receiver", .. }, ..) =>
+      rust_expr_has_mutation(self)
     Mutate(..) | ArraySet(..) | ArrayAugmentedSet(..) => true
     Assign(augmented_by~, ..) => augmented_by is Some(_)
     Sequence(exprs~, last_expr~, ..) => {
@@ -846,7 +850,11 @@ fn rust_print_rust_attrs(
 /// Print each declaration independently. A failed translation cannot leave a
 /// partial Rust item behind. The diagnostic uses the parser's original span,
 /// so even a cleanup containing Rust comment delimiters is safe to inspect.
-pub fn to_rust_project(impls : @syntax.Impls, source : String) -> String {
+pub fn to_rust_project(
+  impls : @syntax.Impls,
+  source : String,
+  interfaces~ : Array[@syntax.Impls] = [],
+) -> String {
   let out = StringBuilder::StringBuilder()
   let mut index = 0
   let mut emitted_slice = false
@@ -854,24 +862,31 @@ pub fn to_rust_project(impls : @syntax.Impls, source : String) -> String {
   let mut emitted_clock = false
   let mut emitted_prefix = false
   let context = project_context(impls)
+  let effects = project_effects(impls, interfaces)
+  let mut emitted_scope = false
   for item in impls {
     index += 1
     let loc = item.loc()
     let buf = StringBuilder::StringBuilder()
-    rust_print_impl(
-      buf,
+    effects.rejected = false
+    let lowered = @syntax.MapVisitor::visit_Impl(
+      effects,
       lower_project_item(item, context),
-      project=true,
-      shared=context.shared_records,
     )
+    rust_print_impl(buf, lowered, project=true, shared=context.shared_records)
     let preview = buf.to_string()
+    if effects.needs_scope && !emitted_scope {
+      emitted_scope = true
+      out.write_string(receiver_scope_runtime)
+      out.write_char('\n')
+    }
     if context.checked_slice_used.val && !emitted_prefix {
-      emitted_prefix=true
+      emitted_prefix = true
       out.write_string(checked_slice_runtime)
       out.write_char('\n')
     }
     if context.clock_used.val && !emitted_clock {
-      emitted_clock=true
+      emitted_clock = true
       out.write_string(clock_runtime)
       out.write_char('\n')
     }
@@ -894,9 +909,14 @@ pub fn to_rust_project(impls : @syntax.Impls, source : String) -> String {
     out.write_string(
       "// MoonBit declaration \{index}, line \{loc.start.lnum}\n",
     )
-    if project_rejects(item) || preview.contains("\u0000") || preview.is_empty() {
+    if effects.rejected ||
+      project_rejects(lowered) ||
+      preview.contains("\u0000") ||
+      preview.is_empty() {
       let start = source.offset_of_nth_char(loc.start.cnum).unwrap()
-      let end = source.offset_of_nth_char(loc.end.cnum).unwrap_or(source.length())
+      let end = source
+        .offset_of_nth_char(loc.end.cnum)
+        .unwrap_or(source.length())
       let original = source[start:end].to_owned()
       let mut hashes = "#"
       while original.contains("\"\{hashes}") {

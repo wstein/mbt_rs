@@ -55,3 +55,29 @@ let checked_slice_runtime : String =
   #|        Ok(self[..self.len().min(limit)].to_vec())
   #|    }
   #|}
+
+///|
+/// Keep exclusive access to the borrowed receiver until its cleanup runs.
+/// Drop also runs when a suspended future is cancelled.
+let receiver_scope_runtime : String =
+  #|struct MbtScope<'a, T, F: FnOnce(&mut T)> {
+  #|    target: &'a mut T,
+  #|    action: Option<F>,
+  #|}
+  #|impl<'a, T, F: FnOnce(&mut T)> MbtScope<'a, T, F> {
+  #|    fn new(target: &'a mut T, action: F) -> Self {
+  #|        Self { target, action: Some(action) }
+  #|    }
+  #|}
+  #|impl<T, F: FnOnce(&mut T)> std::ops::Deref for MbtScope<'_, T, F> {
+  #|    type Target = T;
+  #|    fn deref(&self) -> &T { self.target }
+  #|}
+  #|impl<T, F: FnOnce(&mut T)> std::ops::DerefMut for MbtScope<'_, T, F> {
+  #|    fn deref_mut(&mut self) -> &mut T { self.target }
+  #|}
+  #|impl<T, F: FnOnce(&mut T)> std::ops::Drop for MbtScope<'_, T, F> {
+  #|    fn drop(&mut self) {
+  #|        if let Some(action) = self.action.take() { action(self.target) }
+  #|    }
+  #|}

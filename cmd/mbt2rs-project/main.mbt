@@ -15,6 +15,7 @@ priv struct Project {
   crate_dir : String
   sources : Array[Source]
   adapters : Array[String]
+  interfaces : Array[String]?
   check : Array[String]
 }
 
@@ -68,6 +69,18 @@ async fn generate(config : String, run_check : Bool) -> Unit {
   if run_check && project.check.is_empty() {
     raise Refused("no check command is configured")
   }
+  let interfaces = []
+  for name in project.interfaces.unwrap_or([]) {
+    guard name.has_suffix(".mbt") else {
+      raise Refused("interface must be a MoonBit source")
+    }
+    let path = exact_file(root, name)
+    let (api, errors) = @moonbitlang/parser.parse_string(@fs.read_text(path))
+    guard errors.is_empty() else {
+      raise Refused("invalid imported MoonBit interface: " + name)
+    }
+    interfaces.push(api)
+  }
   let outputs = Map([])
   for source in project.sources {
     guard source.input.has_suffix(".mbt") && source.output.has_suffix(".rs") &&
@@ -82,7 +95,8 @@ async fn generate(config : String, run_check : Bool) -> Unit {
       raise Refused("\{source.input}: \{errors.length()} MoonBit parser errors")
     }
     output_allowed("\{generated}/\{source.output}")
-    outputs[source.output] = marker + @mbt2rs.to_rust_project(impls, original)
+    outputs[source.output] = marker +
+      @mbt2rs.to_rust_project(impls, original, interfaces~)
   }
   for name, rust in outputs {
     let path = "\{generated}/\{name}"

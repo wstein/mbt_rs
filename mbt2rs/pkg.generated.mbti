@@ -27,7 +27,7 @@ pub fn rust_print_type(StringBuilder, @syntax.Type) -> Unit
 
 pub fn to_rust(@list.List[@syntax.Impl]) -> String
 
-pub fn to_rust_project(@list.List[@syntax.Impl], String) -> String
+pub fn to_rust_project(@list.List[@syntax.Impl], String, interfaces? : Array[@list.List[@syntax.Impl]]) -> String
 
 // Errors
 

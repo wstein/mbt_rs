@@ -586,6 +586,14 @@ pub fn rust_print_expr(
       rust_print_expr(buf,self)
       buf.write_string(" as f64)")
     }
+    DotApply(self~, method_name={ name: "$await", .. }, ..) => {
+      rust_print_expr(buf, self)
+      buf.write_string(".await")
+    }
+    DotApply(self~, method_name={ name: "$propagate", .. }, ..) => {
+      rust_print_expr(buf, self)
+      buf.write_char('?')
+    }
     DotApply(self~, method_name~, args~, return_self~, ..) => {
       rust_print_expr(buf, self)
       buf.write_char('.')
@@ -776,6 +784,19 @@ pub fn rust_print_expr(
       buf.write_char('\n')
       rust_print_indent(buf, indent)
       buf.write_string("}\n")
+      rust_print_indent(buf, indent)
+      rust_print_expr(buf, body, indent~)
+    }
+    Defer(
+      expr=DotApply(self=action, method_name={ name: "$receiver", .. }, ..),
+      body~,
+      ..
+    ) => {
+      buf.write_string(
+        "let mut __mbt_scope = MbtScope::new(self, |__mbt_target| { ",
+      )
+      rust_print_expr(buf, action)
+      buf.write_string("; });\n")
       rust_print_indent(buf, indent)
       rust_print_expr(buf, body, indent~)
     }

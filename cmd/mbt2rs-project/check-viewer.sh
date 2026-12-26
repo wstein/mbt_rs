@@ -8,7 +8,7 @@ root=${2:?fresh output directory required}
 mkdir -- "$root"
 root=$(cd "$root" && pwd -P)
 mkdir -p "$root/crate/src/generated" "$root/cmd/view"
-cp "$viewer"/{model,markdown,ci}.mbt "$root/"
+cp "$viewer"/{model,markdown,ci,git,github_home}.mbt "$root/"
 cp "$viewer/cmd/view/main.mbt" "$root/cmd/view/"
 cd "$module"
 moon build --target native --target-dir "$root/build" cmd/mbt2rs-project
@@ -23,6 +23,7 @@ cat > project.json <<'EOF'
     {"input": "ci.mbt", "output": "ci.rs"},
     {"input": "cmd/view/main.mbt", "output": "main.rs"}
   ],
+  "interfaces": ["git.mbt", "github_home.mbt"],
   "adapters": [],
   "check": []
 }
