@@ -1,6 +1,6 @@
 // The imported interfaces of the log model. The probe generates the data
 // declarations from their original packages alongside the selected module.
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 impl Shorts {
     fn of(&self, oid: String) -> String {
@@ -16,28 +16,6 @@ fn no_shorts() -> Shorts {
     }
 }
 
-#[derive(Clone, Debug)]
-pub enum Json {
-    Text(String),
-    Bool(bool),
-    Number(i32),
-    Values(Vec<Json>),
-    Fields(BTreeMap<String, Json>),
-}
-impl Json {
-    fn string(value: String) -> Self {
-        Self::Text(value)
-    }
-    fn boolean(value: bool) -> Self {
-        Self::Bool(value)
-    }
-    fn array(values: impl IntoIterator<Item = Json>) -> Self {
-        Self::Values(values.into_iter().collect())
-    }
-    fn object(fields: MbtMap<String, Json>) -> Self {
-        Self::Fields(fields.into_iter().collect())
-    }
-}
 impl DiffStat {
     fn json(&self) -> Json {
         Json::Fields(BTreeMap::from([
@@ -46,30 +24,5 @@ impl DiffStat {
             ("deleted".into(), Json::Number(self.deleted)),
             ("binary".into(), Json::Number(self.binary)),
         ]))
-    }
-}
-impl std::fmt::Display for Json {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Text(value) => write!(f, "{value:?}"),
-            Self::Bool(value) => write!(f, "{value}"),
-            Self::Number(value) => write!(f, "{value}"),
-            Self::Values(values) => write!(
-                f,
-                "[{}]",
-                values
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(",")
-            ),
-            Self::Fields(fields) => {
-                let pairs: Vec<_> = fields
-                    .iter()
-                    .map(|(key, value)| format!("{key:?}:{value}"))
-                    .collect();
-                write!(f, "{{{}}}", pairs.join(","))
-            }
-        }
     }
 }

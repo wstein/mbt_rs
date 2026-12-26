@@ -40,7 +40,7 @@ JSON
 # Dependency declarations use the runtime definitions emitted in model.rs.
 sed -n '/^\(pub \)\?struct [A-Za-z]* {$/,/^}/p' "$tmp/crate/src/generated/deps.rs" > "$tmp/records.rs"
 test "$(grep -c 'struct ' "$tmp/records.rs")" = 5
-cat "$support" "$tmp/records.rs" "$output" > "$tmp/compare.rs"
+cat "$(dirname "$support")/json-support.rs" "$support" "$tmp/records.rs" "$output" > "$tmp/compare.rs"
 cat >> "$tmp/compare.rs" <<'RS'
 fn main() {
     let aliases = Aliases::new();

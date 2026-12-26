@@ -57,7 +57,7 @@ fn rust_print_impl(
         buf.write_string(" {\n")
         rust_print_indent(buf, 1)
       }
-      rust_print_fun_decl(buf, fun_decl, project~, shared~)
+      rust_print_fun_decl(buf, fun_decl, project~, shared~, mutable_receiver=project && rust_body_has_mutation(decl_body))
       rust_print_decl_body(
         buf,
         decl_body,
@@ -317,6 +317,7 @@ fn rust_path_segment(name : String) -> String {
 fn rust_print_fun_decl(
   buf : StringBuilder,
   decl : @syntax.FunDecl,
+  mutable_receiver~ : Bool = false,
   project~ : Bool = false,
   shared~ : Array[String] = [],
 ) -> Unit {
@@ -335,6 +336,7 @@ fn rust_print_fun_decl(
         params,
         shared~,
         receiver=project && decl.type_name is Some(_),
+        mutable_receiver~,
       )
     None => ()
   }
@@ -750,6 +752,7 @@ fn rust_print_parameters(
   buf : StringBuilder,
   params : @list.List[@syntax.Parameter],
   receiver~ : Bool = false,
+  mutable_receiver~ : Bool = false,
   shared~ : Array[String] = [],
 ) -> Unit {
   let mut first = true
@@ -759,7 +762,7 @@ fn rust_print_parameters(
     }
     if first && receiver && p is Positional(binder={ name: "self", .. }, ..) {
       first = false
-      buf.write_string("&self")
+      buf.write_string(if mutable_receiver { "&mut self" } else { "&self" })
       continue
     }
     first = false
