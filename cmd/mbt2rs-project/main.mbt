@@ -76,12 +76,13 @@ async fn generate(config : String, run_check : Bool) -> Unit {
       raise Refused("each source needs a unique Rust output filename")
     }
     let input = exact_file(root, source.input)
-    let (impls, errors) = @moonbitlang/parser.parse_string(@fs.read_text(input))
+    let original = @fs.read_text(input)
+    let (impls, errors) = @moonbitlang/parser.parse_string(original)
     guard errors.is_empty() else {
       raise Refused("\{source.input}: \{errors.length()} MoonBit parser errors")
     }
     output_allowed("\{generated}/\{source.output}")
-    outputs[source.output] = marker + @mbt2rs.to_rust(impls)
+    outputs[source.output] = marker + @mbt2rs.to_rust_project(impls, original)
   }
   for name, rust in outputs {
     let path = "\{generated}/\{name}"

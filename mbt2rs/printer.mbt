@@ -14,6 +14,9 @@ fn rust_todo(
   reason~ : String = "",
   hint~ : String = "",
 ) -> Unit {
+  // Internal marker survives nested expression buffers. Looking for the
+  // printed TODO text would also reject strings containing that text.
+  buf.write_char('\u0000')
   buf.write_string("/* TODO(transpile): ")
   buf.write_string(feature)
   if reason.length() > 0 {
@@ -35,7 +38,7 @@ pub fn to_rust(impls : @syntax.Impls) -> String {
     rust_print_impl(buf, impl_)
     buf.write_char('\n')
   }
-  buf.to_string()
+  buf.to_string().replace_all(old="\u0000", new="")
 }
 
 ///|
@@ -723,4 +726,39 @@ fn rust_print_rust_attrs(
     buf.write_string(attr.raw)
     buf.write_char('\n')
   }
+}
+
+///|
+/// Print each declaration independently. A failed translation cannot leave a
+/// partial Rust item behind. The diagnostic uses the parser's original span,
+/// so even a cleanup containing Rust comment delimiters is safe to inspect.
+pub fn to_rust_project(impls : @syntax.Impls, source : String) -> String {
+  let out = StringBuilder::StringBuilder()
+  let mut index = 0
+  for item in impls {
+    index += 1
+    let loc = item.loc()
+    let buf = StringBuilder::StringBuilder()
+    rust_print_impl(buf, item)
+    let preview = buf.to_string()
+    out.write_string(
+      "// MoonBit declaration \{index}, line \{loc.start.lnum}\n",
+    )
+    if preview.contains("\u0000") || preview.is_empty() {
+      let start = source.offset_of_nth_char(loc.start.cnum).unwrap()
+      let end = source.offset_of_nth_char(loc.end.cnum).unwrap()
+      let original = source[start:end].to_owned()
+      let mut hashes = "#"
+      while original.contains("\"\{hashes}") {
+        hashes += "#"
+      }
+      out.write_string(
+        "compile_error!(r\{hashes}\"untranslated MoonBit\n\{original}\"\{hashes});\n",
+      )
+    } else {
+      out.write_string(preview)
+      out.write_char('\n')
+    }
+  }
+  out.to_string()
 }

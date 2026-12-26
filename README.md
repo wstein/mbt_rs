@@ -80,10 +80,12 @@ failure if the command fails. Use that option with a manifest you trust.
 The selected files are generated independently. Existing generated modules
 that are removed from the manifest remain on disk.
 
-The project command uses the same syntax conversion as the library. It does
-not supply missing Rust APIs or runtime adapters, and TODO comments still
-require review before generated code is used. The existing library and
-single-file API are available independently.
+The project command numbers declarations in source order. When the printer
+reports an unsupported feature, the generated file contains a Rust
+`compile_error!` with the original MoonBit declaration in place of the partial
+translation. Other declarations are still available for review. The command
+does not supply missing Rust APIs or runtime adapters. The library and
+single-file API still emit previews with TODO comments.
 
 ### Quality Report
 

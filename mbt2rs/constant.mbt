@@ -54,7 +54,7 @@ pub fn rust_print_constant(buf : StringBuilder, c : @syntax.Constant) -> Unit {
       rust_todo(buf, "regex literal", hint="Use the Rust regex crate.")
     BigInt(s) => {
       buf.write_string(
-        "/* TODO(transpile): BigInt literal\n * Reason: Rust has no built-in BigInt type.\n * Fix: Use `num_bigint::BigInt::from(",
+        "\u0000/* TODO(transpile): BigInt literal\n * Reason: Rust has no built-in BigInt type.\n * Fix: Use `num_bigint::BigInt::from(",
       )
       buf.write_string(s)
       buf.write_string(")` from the `num-bigint` crate. */ ")

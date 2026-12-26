@@ -64,4 +64,26 @@ if "$tool" failing-check.json --check; then
     exit 1
 fi
 cmp adapter.before rust/src/lib.rs
-printf '%s\n' 'Project mode regenerates Rust, preserves adapters, and runs an explicit Cargo check.'
+cat > answer.mbt <<'END'
+pub fn or_zero(v : Int?) -> Int { if v is Some(n) { n } else { 0 } }
+fn greeting() -> String { "🌊 /* TODO(transpile): defer expression */" }
+fn finish() -> Int {
+  defer cleanup("*/");
+  123
+}
+fn after() -> Int { 42 }
+END
+"$tool" project.json
+out=rust/src/generated/answer.rs
+test "$(grep -c '^// MoonBit declaration ' "$out")" = 4
+test "$(grep -c '^compile_error!' "$out")" = 1
+sed -n '3,6p' answer.mbt > original
+sed -n '/^compile_error!/,/^}"/p' "$out" | sed '1d;$s/".*//' > recovered
+cmp original recovered
+grep -Fq 'fn after() -> i32' "$out"
+if "$tool" project.json --check > failure 2>&1; then
+    echo 'an unsupported declaration compiled' >&2
+    exit 1
+fi
+grep -Fq 'error: untranslated MoonBit' failure
+printf '%s\n' 'Project mode regenerates Rust, preserves adapters, and rejects incomplete translations at compile time.'
