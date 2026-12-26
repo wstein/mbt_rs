@@ -180,3 +180,11 @@ test "direct record return gets its constructor from the signature" {
   assert_true(output.contains("-> Point {"))
   assert_true(output.contains("Point { x, y: 1 }"))
 }
+
+///|
+test "an alias binds both alternatives in a Rust match" {
+  assert_roundtrip(
+    "fn pick(n : Int) -> Int { match n { 1 | 2 as x => x; _ => 0 } }",
+    ["x @ (1 | 2) => x"],
+  )
+}

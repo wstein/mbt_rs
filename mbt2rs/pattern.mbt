@@ -3,10 +3,15 @@
 pub fn rust_print_pattern(buf : StringBuilder, pat : @syntax.Pattern) -> Unit {
   match pat {
     Alias(pat~, alias_~, ..) => {
-      // Rust uses `pat @ name` instead of `pat as name`
-      rust_print_pattern(buf, pat)
-      buf.write_string(" @ ")
       buf.write_string(alias_.name)
+      buf.write_string(" @ ")
+      if pat is Or(..) {
+        buf.write_char('(')
+      }
+      rust_print_pattern(buf, pat)
+      if pat is Or(..) {
+        buf.write_char(')')
+      }
     }
     Any(..) => buf.write_char('_')
     Array(pats~, ..) => {
