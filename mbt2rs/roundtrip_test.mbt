@@ -801,3 +801,128 @@ test "PS11 sibling stream callbacks may reuse a binder" {
     msg=result,
   )
 }
+
+///|
+test "PS12 a constructor binder cannot inherit the outer method effects" {
+  let input =
+    #|fn f(p : Packet, item : Reply?) -> Int raise Fault {
+    #|  match item { Some(p) => { p.check(); 1 }; None => 0 }
+    #|}
+  let api =
+    #|suberror Fault { Invalid }
+    #|struct Packet { n : Int }
+    #|struct Reply { n : Int }
+    #|fn Packet::check(self : Packet) -> Unit { () }
+    #|fn Reply::check(self : Reply) -> Unit raise Fault { raise Invalid }
+  let (declarations, errors) = @moonbitlang/parser.parse_string(api)
+  assert_eq(errors.length(), 0)
+  for
+    source in [
+      input,
+      input
+      .replace_all(old="Some(p)", new="Some(q)")
+      .replace_all(old="p.check", new="q.check"),
+    ] {
+    let (items, reports) = @moonbitlang/parser.parse_string(source)
+    assert_eq(reports.length(), 0, msg=source)
+    let target = @mbt2rs.to_rust_project(items, source, interfaces=[
+      declarations,
+    ])
+    assert_true(
+      target.contains("compile_error!(") && target.contains(source),
+      msg=target,
+    )
+  }
+}
+
+///|
+test "PS12 pattern names cannot inherit primitive widths" {
+  for
+    source in [
+      "fn f(x : Int, o : Double?) -> String { match o { Some(x) => x.to_string(); None => \"-\" } }",
+      "fn f(x : Int, o : Double?) -> String { if o is Some(x) { x.to_string() } else { \"-\" } }",
+      "fn f(x : Int, o : Double?) -> String { guard o is Some(x) else { return \"-\" }; x.to_string() }",
+      "fn f(x : Int, o : (Double,Int)) -> String { let (x, y) = o; x.to_string() }",
+      "fn f(x : Int, o : (Int,Double)?) -> String { match o { Some((_, x)) => x.to_string(); None => \"-\" } }",
+    ] {
+    let (items, reports) = @moonbitlang/parser.parse_string(source)
+    assert_eq(reports.length(), 0, msg=source)
+    for
+      result in [@mbt2rs.to_rust_project(items, source), @mbt2rs.to_rust(items)] {
+      assert_true(result.contains("compile_error!("), msg=result)
+    }
+    assert_true(@mbt2rs.to_rust_project(items, source).contains(source))
+  }
+}
+
+///|
+test "PS12 nested binders and aliases use the whole pattern" {
+  for
+    source in [
+      "fn f(x : Int, pair : (Int,Double)) -> String { let (_, x) = pair; x.to_string() }",
+      "fn f(x : Int, pair : ((Int,Double),Int)) -> String { let ((_, x),_) = pair; x.to_string() }",
+      "fn f(x : Int, xs : Array[Double]) -> String { if xs is [x] { x.to_string() } else { \"-\" } }",
+      "fn f(x : Int, o : Double?) -> String { match o { Some(_ as x) => x.to_string(); None => \"-\" } }",
+    ] {
+    let (items, issues) = @moonbitlang/parser.parse_string(source)
+    assert_eq(issues.length(), 0, msg=source)
+    let code = @mbt2rs.to_rust_project(items, source)
+    assert_true(
+      code.contains("compile_error!(") && code.contains(source),
+      msg=code,
+    )
+  }
+}
+
+///|
+test "PS12 fresh patterns and independent arms keep their own facts" {
+  let source = "fn f(x : Int, o : Int?) -> Int { match o { Some(y) => y; None => x } }\nfn g(x : Int) -> Int { let one = 1; x + one }"
+  let (items, errors) = @moonbitlang/parser.parse_string(source)
+  assert_eq(errors.length(), 0)
+  let result = @mbt2rs.to_rust_project(items, source)
+  assert_true(
+    !result.contains("compile_error!(") &&
+    result.contains("Some(y)") &&
+    result.contains("wrapping_add"),
+    msg=result,
+  )
+}
+
+///|
+test "PS12 custom search paths reject a conflicting binder before evidence is installed" {
+  for
+    source in [
+      "fn f(n : Double, s : String) -> Int { if s[:].find(\"a\") is Some(n) { n } else { -1 } }",
+      "fn f(n : Double, s : String) -> Int { if s != \"\" && s[:].find(\"a\") is Some(n) { n } else { -1 } }",
+      "fn f(n : Double, s : String) -> Int { match s[:].find(\"a\") { Some(n) => n; None => -1 } }",
+      "fn f(n : Int, s : String) -> String { if s.strip_prefix(\"x\") is Some(n) { n.to_owned() } else { \"\" } }",
+      "fn f(n : Int, s : String) -> String { if s.strip_prefix(\"x\") is Some(n) && n.contains(\"y\") { n.to_owned() } else { \"\" } }",
+    ] {
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+    assert_eq(diagnostics.length(), 0, msg=source)
+    let target = @mbt2rs.to_rust_project(items, source)
+    assert_true(
+      target.contains("compile_error!(") && target.contains(source),
+      msg=target,
+    )
+  }
+}
+
+///|
+test "PS12 catch, try else and a destructuring loop check their pattern binders" {
+  for
+    input in [
+      "fn f(x : Int, rows : Array[(Double,Int)]) -> Unit { for (x, _) in rows { println(x) } }",
+      "suberror Fault { Bad }\nfn fail() -> String raise Fault { raise Bad }\nfn f(x : Int) -> String { try fail() catch { x => x.to_string() } }",
+      "fn f(x : Int) -> String { try 0.1 catch { _ => \"-\" } noraise { x => x.to_string() } }",
+    ] {
+    let (items, reports) = @moonbitlang/parser.parse_string(input)
+    assert_eq(reports.length(), 0, msg=input)
+    let result = @mbt2rs.to_rust_project(items, input)
+    let original = input.split("\n").last().unwrap().to_owned()
+    assert_true(
+      result.contains(original) && result.contains("compile_error!("),
+      msg=result,
+    )
+  }
+}

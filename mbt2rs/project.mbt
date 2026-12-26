@@ -81,12 +81,32 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
   match expr {
     LetFn(loc~, ..) | LetAnd(loc~, ..) | Pipe(loc~, ..) | RevPipe(loc~, ..) =>
       return Hole(kind=Incomplete, loc~)
-    ForEach(patterns~, loc~, ..) if patterns
-      .iter()
-      .any(p => p is Var(b) && self.bound_name(b.name)) =>
+    // The string specialisations below visit the condition and arm
+    // directly. Check their source pattern here, before pushing its facts.
+    If(
+      cond=Is(pat~, ..)
+      | Infix(lhs=Is(pat~, ..), ..)
+      | Infix(rhs=Is(pat~, ..), ..),
+      loc~,
+      ..
+    )
+    | Let(pattern=pat, loc~, ..)
+    | Is(pat~, loc~, ..) if self.shadows(pat) =>
       return Hole(kind=Incomplete, loc~)
-    Let(pattern=Var(b) | Constraint(pat=Var(b), ..), loc~, ..)
-    | LetMut(binder=b, loc~, ..) if self.bound_name(b.name) =>
+    Match(cases~, loc~, ..) if cases
+      .iter()
+      .any(arm => self.shadows(arm.pattern)) =>
+      return Hole(kind=Incomplete, loc~)
+    Try(catch_~, try_else~, loc~, ..) if catch_
+      .iter()
+      .any(arm => self.shadows(arm.pattern)) ||
+      (
+        try_else is Some(arms) &&
+        arms.iter().any(arm => self.shadows(arm.pattern))
+      ) => return Hole(kind=Incomplete, loc~)
+    ForEach(patterns~, loc~, ..) if patterns.iter().any(p => self.shadows(p)) =>
+      return Hole(kind=Incomplete, loc~)
+    LetMut(binder=b, loc~, ..) if self.bound_name(b.name) =>
       return Hole(kind=Incomplete, loc~)
     _ => ()
   }
@@ -2090,6 +2110,36 @@ fn ProjectLowering::bound_name(self : ProjectLowering, name : String) -> Bool {
   self.strings.contains(name) ||
   self.records.contains(name) ||
   self.collections.contains(name) ||
+  self.char_vectors.contains(name) ||
+  self.text_arrays.get(name) == Some(true) ||
+  self.elements.contains(name) ||
   self.maps.contains(name) ||
   self.context.signatures.contains(name)
+}
+
+///|
+/// Evidence belongs to a binding, not to the spelling of its name. Walk
+/// the complete pattern before granting any of its binders local facts.
+/// Constructor arguments, aliases, tuple members and rest binders all use
+/// the same Binder visitor.
+priv struct PatternBindings {
+  scope : ProjectLowering
+  mut collision : Bool
+}
+
+///|
+impl @syntax.IterVisitor for PatternBindings with fn visit_Binder(self, binder) {
+  if self.scope.bound_name(binder.name) {
+    self.collision = true
+  }
+}
+
+///|
+fn ProjectLowering::shadows(
+  self : ProjectLowering,
+  pattern : @syntax.Pattern,
+) -> Bool {
+  let bindings = PatternBindings::{ scope: self, collision: false, }
+  @syntax.IterVisitor::visit_Pattern(bindings, pattern)
+  bindings.collision
 }
