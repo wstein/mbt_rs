@@ -609,3 +609,195 @@ test "split on a known non-empty pattern survives an optional string extraction"
     msg=result,
   )
 }
+
+///|
+test "PS11 effects also cover static, instance and unknown discarded calls" {
+  let prefix = "suberror ErrorCode { Invalid }\nstruct Packet { value : Int }\nfn Packet::check(p : Packet) -> Int raise ErrorCode { if p.value > 1 { raise Invalid }; 0 }\n"
+  for
+    body in [
+      "Packet::check(p); 1", "p.check(); 1", "ignore(p.check()); 1", "let _ = p.check(); 1",
+      "unknown(p); 1", "p.unproven(); 1",
+    ] {
+    let source = prefix +
+      "fn use(p : Packet) -> Int raise ErrorCode { " +
+      body +
+      " }"
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+    assert_eq(diagnostics.length(), 0, msg=source)
+    let target = @mbt2rs.to_rust_project(items, source)
+    assert_true(
+      target.contains("compile_error!(") && target.contains(body),
+      msg=target,
+    )
+  }
+}
+
+///|
+test "PS11 an implicit copy has to be proved at the point where it enters Rust" {
+  for
+    input in [
+      "fn id(x : Array[Int]) -> Array[Int] { x }\nfn f(g : Array[Array[Int]]) -> Unit { let mut r = []; for xs in g { r = id(xs); r[0] = 7 } }",
+      "struct Boxed { items : Array[Int]? }\nfn f(p : Boxed) -> Unit { p.items.unwrap_or([]).push(9) }",
+      "fn f(g : Array[Array[Int]]) -> Unit { let c = g.copy(); if c.pop() is Some(inner) { inner[0] = 7 } }",
+      "fn f(g : Array[Array[Int]]) -> Array[Int] { g[0] }", "fn f(g : Array[Array[Int]]) -> Unit { let x = g[0]; pass(x) }",
+      "fn f(v : Json) -> Json { let x = clean(v); x }",
+    ] {
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(input)
+    assert_eq(diagnostics.length(), 0, msg=input)
+    let target = @mbt2rs.to_rust_project(items, input)
+    assert_true(target.contains("compile_error!("), msg=target)
+  }
+}
+
+///|
+test "PS11 spelling does not prove a method, a formatter or string sorting" {
+  for
+    s in [
+      "fn f(xs : Array[Int]) -> Int { let a = xs.copy(); a.set(0,7); a.length() }",
+      "fn f(v : Double) -> Unit { println(v) }", "fn f() -> Unit { println(1.0e21) }",
+      "fn f(xs : Array[String]) -> Array[String] { xs.sort(); xs }", "fn f(xs : Array[String]) -> Array[String] { xs.sorted() }",
+      "fn f(text : String) -> String { text.unknown() }", "fn f(xs : Mystery) -> Int { xs.size() }",
+      "fn f(xs : Mystery) -> Bool { xs.contains(1) }", "fn f(xs : Mystery) -> Unit { xs.push(3) }",
+    ] {
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(s)
+    assert_eq(diagnostics.length(), 0, msg=s)
+    let target = @mbt2rs.to_rust_project(items, s)
+    assert_true(
+      target.contains("compile_error!(") && target.contains(s),
+      msg=target,
+    )
+  }
+}
+
+///|
+test "PS11 aliased receivers and sorting cannot use the rendering dictionary" {
+  for
+    s in [
+      "fn f(xs : Array[Int]) -> Unit { xs.set(0,7) }", "fn f(xs : Array[Int]) -> Unit { xs.insert(0,7) }",
+      "fn f(xs : Array[String]) -> Array[String] { xs.sort(); xs }", "fn f(xs : Array[Array[Int]]) -> Array[Array[Int]] { xs.copy() }",
+      "fn f(xs : Array[Array[Int]]) -> Array[Int] { let data = xs; data[0] }", "fn f(xs : Array[Array[Int]]) -> Unit { let text = \"abc\"; for text in xs { text.sort() } }",
+      "fn f(xs : Array[Array[Int]]) -> Unit { let text = \"abc\"; for text in xs { println(text) } }",
+      "fn f(xs : Array[String]) -> Unit { xs.all(x => true) |> ignore }", "fn f(xs : Array[Array[Int]]) -> Unit { xs[0][0] = 9 }",
+      "fn f(d : Double) -> Unit { print(d) }", "fn f(d : Double) -> Unit { println(d.to_string()) }",
+      "fn f(d : Double) -> Unit { debug(d) }", "fn f() -> Unit { println(1.0e21) }",
+    ] {
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(s)
+    assert_eq(diagnostics.length(), 0, msg=s)
+    let target = @mbt2rs.to_rust_project(items, s)
+    assert_true(
+      target.contains("compile_error!(") && target.contains(s),
+      msg=target,
+    )
+  }
+}
+
+///|
+test "PS11 imported methods require an effect-free signature on that receiver" {
+  let s = "fn next(p : Packet) -> Int { p.read(); 1 }"
+  let (items, errs) = @moonbitlang/parser.parse_string(s)
+  assert_eq(errs.length(), 0)
+  for
+    api in [
+      "fn Packet::read(self : Packet) -> Int raise { 0 }", "async fn Packet::read(self : Packet) -> Int { 0 }",
+      "fn Other::read(self : Other) -> Int { 0 }", "fn read(self : Packet) -> Int { 0 }",
+    ] {
+    let (exports, reports) = @moonbitlang/parser.parse_string(api)
+    assert_eq(reports.length(), 0, msg=api)
+    let target = @mbt2rs.to_rust_project(items, s, interfaces=[exports])
+    assert_true(
+      target.contains("compile_error!(") && target.contains(s),
+      msg=target,
+    )
+  }
+  let (api, reports) = @moonbitlang/parser.parse_string(
+    "fn Packet::read(self : Packet) -> Int { 0 }",
+  )
+  assert_eq(reports.length(), 0)
+  let target = @mbt2rs.to_rust_project(items, s, interfaces=[api])
+  assert_true(
+    target.contains("p.read()") && !target.contains("compile_error!("),
+    msg=target,
+  )
+}
+
+///|
+test "PS11 formatting accepts only checked values and keeps typed text leaves" {
+  let s = "fn echo(v : Int) -> Unit { println(v); println(\"ok\") }\nfn size(t : String) -> Int { t.length() }\nfn lower(n : Int) -> Int { n.min(2) }"
+  let (items, errors) = @moonbitlang/parser.parse_string(s)
+  assert_eq(errors.length(), 0)
+  let target = @mbt2rs.to_rust_project(items, s)
+  assert_true(
+    !target.contains("compile_error!(") &&
+    target.contains("println!") &&
+    target.contains("encode_utf16") &&
+    target.contains(".min(2)"),
+    msg=target,
+  )
+}
+
+///|
+test "PS11 double formatting and receiver identity survive binding changes" {
+  for
+    s in [
+      "fn show(v : Double) -> Unit { let alias = v; println(alias) }", "fn show(v : Double) -> Unit { let d = if true { v } else { 1.0 }; println(d) }",
+      "fn show() -> Unit { let d = 1.0e21; println(d.to_string()) }", "fn show() -> Unit { println(0.01) }",
+      "fn use(p : Mystery) -> Unit { let xs = p; xs.get(0) |> ignore }", "fn f(v : Data) -> Unit { v.length() |> ignore }",
+      "fn test_api(v : String) -> Unit { v.size() |> ignore }", "fn f(xs : Array[Int]) -> Unit { xs.push(7) }",
+      "fn copy(xs : Array[Int]) -> Unit { let a = xs; a[0] = 9 }", "fn f(xs : Array[Int]) -> Unit { let a = xs; a.set(0, 7) }",
+      "fn f(xs : Array[Int]) -> Unit { let a = xs; a[0] = 9 }", "fn swap(keys : Array[String]) -> Array[String] { keys.rev(); keys }",
+      "fn demo(x : Double) -> Unit { println(x) }", "fn unknown_callback(f : (Int) -> Int raise) -> Unit raise { f(1) |> ignore }",
+    ] {
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(s)
+    assert_eq(diagnostics.length(), 0, msg=s)
+    let target = @mbt2rs.to_rust_project(items, s)
+    assert_true(
+      target.contains("compile_error!(") && target.contains(s),
+      msg=target,
+    )
+  }
+}
+
+///|
+test "PS11 imported Json is borrowed and a shadowed name loses the adapter contract" {
+  let api = "fn read(v : Json, key : String) -> String { key }"
+  let source = "fn f(v : Json) -> String { let a = read(v, \"a\"); read(v, \"b\") }"
+  let (items, reports) = @moonbitlang/parser.parse_string(source)
+  let (interfaces, faults) = @moonbitlang/parser.parse_string(api)
+  assert_eq(reports.length() + faults.length(), 0)
+  let target = @mbt2rs.to_rust_project(items, source, interfaces=[interfaces])
+  assert_true(
+    target.contains("read(&(v), \"a\")") &&
+    target.contains("read(&(v), \"b\")") &&
+    !target.contains("clone()") &&
+    !target.contains("compile_error!("),
+    msg=target,
+  )
+  for
+    body in [
+      "let read = fn(v : Json, key : String) { key }; read(v, \"a\")", "unknown(v)",
+    ] {
+    let code = "fn f(v : Json) -> String { " + body + " }"
+    let (tree, diagnostics) = @moonbitlang/parser.parse_string(code)
+    assert_eq(diagnostics.length(), 0)
+    let result = @mbt2rs.to_rust_project(tree, code, interfaces=[interfaces])
+    assert_true(
+      result.contains("compile_error!(") && result.contains(code),
+      msg=result,
+    )
+  }
+}
+
+///|
+test "PS11 sibling stream callbacks may reuse a binder" {
+  let src = "fn pieces(s : String) -> Array[String] { s.split(\",\").filter(fn(piece) { !piece.is_empty() }).map(fn(piece) { piece.to_owned() }).collect() }"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(src)
+  assert_eq(diagnostics.length(), 0)
+  let result = @mbt2rs.to_rust_project(items, src)
+  assert_true(
+    result.contains(".filter(") &&
+    result.contains(".map(") &&
+    result.contains(".collect::<Vec<_>>") &&
+    !result.contains("compile_error!("),
+    msg=result,
+  )
+}

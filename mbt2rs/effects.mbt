@@ -16,8 +16,13 @@ fn project_effects(
   let declarations : Map[String, @syntax.FunDecl] = Map([])
   for unit_ in interfaces + [items] {
     for decl in unit_ {
-      if decl is TopFuncDef(fun_decl~, ..) && fun_decl.type_name is None {
-        declarations[fun_decl.name.name] = fun_decl
+      if decl is TopFuncDef(fun_decl~, ..) {
+        let key = match fun_decl.type_name {
+          Some({ name: Ident(name~), .. }) => name + "::" + fun_decl.name.name
+          Some(_) => continue
+          None => fun_decl.name.name
+        }
+        declarations[key] = fun_decl
       }
     }
   }

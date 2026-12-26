@@ -2,11 +2,11 @@
 /// A String is not IntoIterator in Rust. Only use chars() when the signature
 /// identifies a string. Arrays and maps keep their own iteration protocols.
 priv struct ProjectLowering {
+  elements : Map[String, String]
   text_arrays : Map[String, Bool]
   char_vectors : Array[String]
   collections : Array[String]
   strings : Array[String]
-  iter_vars : Array[String]
   context : ProjectContext
   raising : Bool
   error_owner : String?
@@ -19,12 +19,81 @@ priv struct ProjectLowering {
 
 ///|
 impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
+  // Check source calls before introducing Rust methods. The rendering
+  // dictionary knows spellings, not effects, ownership or receiver types.
+  match expr {
+    Apply(func=Ident(id={ name: Ident(name~), .. }, ..), args~, loc~) if self.records.contains(
+        name,
+      ) ||
+      !self.safe_call(name, args) => return Hole(kind=Incomplete, loc~)
+    Apply(func=Ident(id={ name: Dot(pkg~, id~), .. }, ..), args~, loc~) if !(pkg
+      is ("env" | "async") &&
+      id == "now" &&
+      args.is_empty()) => return Hole(kind=Incomplete, loc~)
+    // The Json value adapter accepts this pure scalar constructor only.
+    Apply(
+      func=Method(
+        type_name={ name: Ident(name="Json"), .. },
+        method_name={ name: "boolean", .. },
+        ..
+      ),
+      args=More(
+        { kind: Positional, value: Constant(c=Bool(_), ..), },
+        tail=Empty,
+      ),
+      ..
+    ) if !self.context.signatures.contains("Json::boolean") &&
+      !self.context.declared_types.contains("Json") => ()
+    Apply(func=Method(..), loc~, ..) => return Hole(kind=Incomplete, loc~)
+    Apply(
+      func=Constr(
+        constr={
+          name: { name: "StringBuilder", .. },
+          extra_info: NoExtraInfo,
+          ..
+        },
+        ..
+      ),
+      args=Empty,
+      ..
+    ) => ()
+    Apply(
+      func=Constr(constr={ name: { name: "StringBuilder", .. }, .. }, ..),
+      loc~,
+      ..
+    ) => return Hole(kind=Incomplete, loc~)
+    Apply(func=Ident(..) | Constr(..), ..) => ()
+    Apply(loc~, ..) => return Hole(kind=Incomplete, loc~)
+    DotApply(self=receiver, method_name={ name, .. }, loc~, return_self~, ..) if return_self ||
+      !self.safe_method(receiver, name) => return Hole(kind=Incomplete, loc~)
+    ArraySet(array~, loc~, ..) if !self.is_map(array) =>
+      return Hole(kind=Incomplete, loc~)
+    ArrayAugmentedSet(loc~, ..) => return Hole(kind=Incomplete, loc~)
+    ArrayGet(array~, loc~, ..) if !self.is_text(array) &&
+      !self.is_text(expr) &&
+      !(array is Ident(id={ name: Ident(name~), .. }, ..) &&
+      (self.maps.contains(name) || self.char_vectors.contains(name))) =>
+      return Hole(kind=Incomplete, loc~)
+    _ => ()
+  }
+  // A later binding must not inherit evidence used to license an earlier
+  // receiver or a declaration with the same spelling.
+  match expr {
+    LetFn(loc~, ..) | LetAnd(loc~, ..) | Pipe(loc~, ..) | RevPipe(loc~, ..) =>
+      return Hole(kind=Incomplete, loc~)
+    ForEach(patterns~, loc~, ..) if patterns
+      .iter()
+      .any(p => p is Var(b) && self.bound_name(b.name)) =>
+      return Hole(kind=Incomplete, loc~)
+    Let(pattern=Var(b) | Constraint(pat=Var(b), ..), loc~, ..)
+    | LetMut(binder=b, loc~, ..) if self.bound_name(b.name) =>
+      return Hole(kind=Incomplete, loc~)
+    _ => ()
+  }
   // Rust compares strings lexicographically. Only order operands when
   // both lower to a known numeric width or a character comparison.
   match expr {
     Assign(expr=value, loc~, ..) if self.copied_receiver(value) =>
-      return Hole(kind=Incomplete, loc~)
-    DotApply(method_name={ name: "abs", .. }, loc~, ..) =>
       return Hole(kind=Incomplete, loc~)
     DotApply(self=receiver, method_name={ name: "to_string", .. }, loc~, ..) if !self.is_text(
         receiver,
@@ -47,8 +116,8 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
   }
   if expr
     is DotApply(
-      self=DotApply(self=text, method_name={ name: "iter", .. }, args=Empty, ..),
-      method_name={ name: "all" | "any" | "filter" | "map", .. },
+      self=DotApply(self=text, method_name={ name: "iter", .. }, args=Empty, ..) as input,
+      method_name={ name: "all" | "any" | "filter" | "map", .. } as method_name,
       args=More(
         {
           kind: Positional,
@@ -59,23 +128,31 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
             },
             ..
           ),
-        },
+        } as arg,
         tail=Empty,
       ),
+      loc~,
       ..
     ) &&
     self.is_text(text) {
+    if self.bound_name(binder.name) {
+      return Hole(kind=Incomplete, loc=expr.loc())
+    }
+    let receiver = @syntax.MapVisitor::visit_Expr(self, input)
     let old = self.records.get(binder.name)
     self.records[binder.name] = "Char"
-    let output = @syntax.MapVisitor::visit_Expr(
-      @syntax.MapVisitor::base(self),
-      expr,
-    )
+    let callback = @syntax.MapVisitor::visit_Expr(self, arg.value)
     match old {
       None => self.records.remove(binder.name)
       Some(ty) => self.records[binder.name] = ty
     }
-    return output
+    return DotApply(
+      self=receiver,
+      method_name~,
+      args=@list.List([{ ..arg, value: callback, }]),
+      return_self=false,
+      loc~,
+    )
   }
   if expr
     is Infix(
@@ -122,6 +199,54 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       }
     }
   }
+  // Text split yields views, and a declared Array[String] yields strings.
+  // Propagate the fact into only the callback, restoring the enclosing facts.
+  if expr
+    is DotApply(
+      self=input,
+      method_name={ name: "map" | "all" | "filter", .. } as method_name,
+      args=More(
+        {
+          value: Function(
+            func={
+              parameters: More(Positional(binder~, ty=None), tail=Empty),
+              ..
+            },
+            ..
+          ),
+          ..
+        } as arg,
+        tail=Empty,
+      ),
+      loc~,
+      ..
+    ) &&
+    (
+      self.text_split(input) ||
+      (
+        input is DotApply(self=raw, method_name={ name: "filter", .. }, ..) &&
+        self.text_split(raw)
+      ) ||
+      (
+        input is Ident(id={ name: Ident(name~), .. }, ..) &&
+        self.text_arrays.get(name) == Some(true)
+      )
+    ) {
+    if self.bound_name(binder.name) {
+      return Hole(kind=Incomplete, loc=expr.loc())
+    }
+    let receiver = @syntax.MapVisitor::visit_Expr(self, input)
+    self.strings.push(binder.name)
+    let callback = @syntax.MapVisitor::visit_Expr(self, arg.value)
+    ignore(self.strings.pop())
+    return DotApply(
+      self=receiver,
+      method_name~,
+      args=@list.List([{ ..arg, value: callback, }]),
+      return_self=false,
+      loc~,
+    )
+  }
   let map_depth = self.maps.length()
   if expr
     is Let(pattern=Constraint(pat=Var(binder), ty=Name(constr_id~, ..), ..), ..) &&
@@ -135,14 +260,6 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
         array,
       ) => return Hole(kind=Incomplete, loc~)
     _ => ()
-  }
-  let loop_depth = self.iter_vars.length()
-  if expr is ForEach(patterns~, ..) {
-    for pattern in patterns {
-      if pattern is Var(binder) {
-        self.iter_vars.push(binder.name)
-      }
-    }
   }
   if expr
     is Try(
@@ -230,6 +347,38 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       loc~,
     )
     return If(cond=check, ifso=arm, ifnot=otherwise, loc~)
+  }
+  if expr
+    is If(
+      cond=Infix(
+        op={ name: Ident(name="&&"), .. } as op,
+        lhs=Is(expr=value, pat~, loc=is_loc),
+        rhs~,
+        loc=cond_loc,
+      ),
+      ifso~,
+      ifnot~,
+      loc~,
+    ) &&
+    self.text_option(value) &&
+    search_binder(pat) is Some(name) {
+    let input = @syntax.MapVisitor::visit_Expr(self, value)
+    self.strings.push(name)
+    let guard_ = @syntax.MapVisitor::visit_Expr(self, rhs)
+    let yes = @syntax.MapVisitor::visit_Expr(self, ifso)
+    ignore(self.strings.pop())
+    let no = ifnot.map(fn(other) { @syntax.MapVisitor::visit_Expr(self, other) })
+    return If(
+      cond=Infix(
+        op~,
+        lhs=Is(expr=input, pat~, loc=is_loc),
+        rhs=guard_,
+        loc=cond_loc,
+      ),
+      ifso=yes,
+      ifnot=no,
+      loc~,
+    )
   }
   if expr is If(cond=Is(expr=value, pat~, loc=cond_loc), ifso~, ifnot~, loc~) &&
     self.text_option(value) &&
@@ -324,6 +473,9 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
     self.collections.push(binder.name)
   }
   let string_depth = self.strings.length()
+  if expr is LetMut(binder~, expr=input, ..) && self.is_text(input) {
+    self.strings.push(binder.name)
+  }
   if expr is Let(pattern=Var(binder), expr=value, ..) &&
     (
       self.is_text(value) ||
@@ -360,7 +512,11 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
         (
           binder.name,
           self.text_arrays.get(binder.name),
-          self.collects_strings(value),
+          self.collects_strings(value) ||
+          (
+            value is Apply(func=Ident(id={ name: Ident(name~), .. }, ..), ..) &&
+            self.context.text_collections.contains(name)
+          ),
         ),
       )
     _ => None
@@ -374,7 +530,9 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       Some(
         (
           binder.name,
-          if self.text_option(value) {
+          if value is Array(exprs=Empty, ..) {
+            Some("$fresh_vec")
+          } else if self.text_option(value) {
             Some("$text_option")
           } else if value
             is Apply(
@@ -407,6 +565,18 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
     None
   }
   let loop_types = []
+  if expr is ForEach(expr=input, patterns=More(Var(b), tail=Empty), ..) {
+    let kind = match input {
+      Ident(id={ name: Ident(name~), .. }, ..) if self.elements.contains(name) =>
+        self.elements[name]
+      Array(exprs~, ..) if !exprs.is_empty() &&
+        exprs.iter().all(x => x is Constant(c=String(_), ..)) => "String"
+      _ if self.is_text(input) => "Char"
+      _ => ""
+    }
+    loop_types.push((b.name, self.records.get(b.name), Some(kind)))
+    self.records[b.name] = kind
+  }
   // The local-map proof only licenses String/Int entries. Restore both
   // facts at the end of the scope so they cannot type a later formatting call.
   if expr
@@ -471,9 +641,6 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
   }
   while self.strings.length() > string_depth {
     ignore(self.strings.pop())
-  }
-  while self.iter_vars.length() > loop_depth {
-    ignore(self.iter_vars.pop())
   }
   match mapped {
     Assign(var_~, expr=rhs, augmented_by=Some(op), loc~) if op.name
@@ -587,12 +754,6 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       loc~,
     ) if constr_id.id is Ident(name="Array") =>
       LetMut(binder~, ty=Some(ty), expr=init, body~, loc~)
-    Let(
-      pattern=Var(binder),
-      expr=DotApply(method_name={ name: "copy", .. }, ..) as value,
-      body~,
-      loc~,
-    ) => LetMut(binder~, ty=None, expr=value, body~, loc~)
     If(
       cond=Infix(
         op={ name: Ident(name="&&"), .. },
@@ -619,23 +780,6 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       })
       Match(expr~, cases=owned, match_loc~, loc~)
     }
-    DotApply(
-      self=Field(..) as field,
-      method_name={ name: "unwrap_or", .. },
-      args~,
-      ..
-    ) =>
-      rust_method(
-        rust_method(field, "clone", []),
-        "unwrap_or",
-        args.iter().map(a => a.value).collect(),
-      )
-    DotApply(
-      self=DotApply(method_name={ name: "clone", .. }, ..) as receiver,
-      method_name={ name: "get", .. },
-      args=More({ value: Ident(..) as key, .. }, tail=Empty),
-      ..
-    ) => rust_method(receiver, "get", [rust_method(key, "clone", [])])
     Let(
       pattern~,
       expr=Infix(
@@ -739,26 +883,27 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       ),
       ..
     ) => rust_method(input, "unwrap_or", [rust_method(array, "as_str", [])])
-    DotApply(
-      self=Field(..) as input,
-      method_name={ name: "map", .. },
-      args~,
-      ..
-    ) => {
-      let iter = rust_method(rust_method(input, "iter", []), "cloned", [])
-      rust_method(iter, "map", args.iter().map(a => a.value).collect())
-    }
     Apply(func=Ident(id={ name: Ident(name~), .. }, ..) as func, args~, loc~) => {
       let types = self.context.function_params.get(name).unwrap_or([])
       let mut index = 0
       let lowered = args.map(fn(arg) {
         let i = index
         index += 1
-        if arg.value is Ident(id={ name: Ident(name=param), .. }, ..) &&
+        if i < types.length() &&
+          types[i] == "String" &&
+          self.context.external_decls.contains(name) &&
+          arg.value is Constant(c=String(_), ..) {
+          arg
+        } else if i < types.length() &&
+          types[i] == "Json" &&
+          self.context.external_decls.contains(name) {
+          // Json adapters borrow the source value for the duration of the
+          // call. A generic clone here would silently sever shared containers.
+          { ..arg, value: rust_method(arg.value, "$borrow", []), }
+        } else if arg.value is Ident(id={ name: Ident(name=param), .. }, ..) &&
           (
             self.strings.contains(param) ||
-            self.iter_vars.contains(param) ||
-            self.records.get(param) == Some("Json")
+            self.records.get(param) == Some("String")
           ) {
           { ..arg, value: rust_method(arg.value, "clone", []), }
         } else if i < types.length() &&
@@ -986,9 +1131,27 @@ fn lower_project_item(
 ) -> @syntax.Impl {
   let strings = []
   let maps = []
+  let elements : Map[String, String] = Map([])
   let records : Map[String, String] = Map([])
   if item is TopFuncDef(fun_decl~, ..) && fun_decl.decl_params is Some(params) {
     for param in params {
+      if param
+        is Positional(
+          binder~,
+          ty=Some(
+            Name(
+              constr_id={ id: Ident(name="Array"), .. },
+              tys=More(
+                Name(constr_id={ id: Ident(name=ty), .. }, ..),
+                tail=Empty,
+              ),
+              ..
+            ),
+          ),
+        ) &&
+        ty is ("String" | "Char" | "Int" | "Bool") {
+        elements[binder.name] = ty
+      }
       if param is Positional(binder~, ty=Some(Name(constr_id~, ..))) &&
         constr_id.id is Ident(name="String") {
         strings.push(binder.name)
@@ -1009,10 +1172,10 @@ fn lower_project_item(
     )
   let visitor = ProjectLowering::{
     collections: [],
+    elements,
     text_arrays: Map([]),
     char_vectors: [],
     strings,
-    iter_vars: [],
     maps,
     records,
     slice_used: context.slice_used,
@@ -1067,11 +1230,15 @@ priv struct ProjectContext {
   checked_slice_used : Ref[Bool]
   clock_used : Ref[Bool]
   map_used : Ref[Bool]
+  text_collections : Array[String]
   collection_funcs : Array[String]
   string_funcs : Array[String]
   string_fields : Map[(String, String), Bool]
   map_fields : Map[String, Bool]
   owned_fields : Map[(String, String), Bool]
+  external_decls : Map[String, Bool]
+  declared_types : Map[String, Bool]
+  signatures : Map[String, @syntax.FunDecl]
   function_params : Map[String, Array[String]]
   records : Array[(String, Array[String])]
   unit_errors : Map[String, String]
@@ -1081,6 +1248,7 @@ priv struct ProjectContext {
 ///|
 fn project_context(impls : @syntax.Impls) -> ProjectContext {
   let records = []
+  let declared_types : Map[String, Bool] = Map([])
   let collection_funcs = []
   let string_funcs = []
   let string_fields : Map[(String, String), Bool] = Map([])
@@ -1113,6 +1281,7 @@ fn project_context(impls : @syntax.Impls) -> ProjectContext {
         .collect()
     }
     if item is TopTypeDef(decl) {
+      declared_types[decl.tycon] = true
       if decl.components is Record(fields~, ..) {
         for field in fields {
           if field.ty is Name(constr_id~, ..) &&
@@ -1154,8 +1323,12 @@ fn project_context(impls : @syntax.Impls) -> ProjectContext {
     owned_fields,
     map_fields,
     string_fields,
+    text_collections: [],
     collection_funcs,
     string_funcs,
+    declared_types,
+    external_decls: Map([]),
+    signatures: Map([]),
     function_params,
   }
 }
@@ -1501,7 +1674,8 @@ fn ProjectLowering::is_text(self : ProjectLowering, e : @syntax.Expr) -> Bool {
     ArrayGet(array=Ident(id={ name: Ident(name~), .. }, ..), ..) =>
       self.text_arrays.get(name) == Some(true)
     Constant(c=String(_), ..) => true
-    Ident(id={ name: Ident(name~), .. }, ..) => self.strings.contains(name)
+    Ident(id={ name: Ident(name~), .. }, ..) =>
+      self.strings.contains(name) || self.records.get(name) == Some("String")
     DotApply(
       self=receiver,
       method_name={
@@ -1517,6 +1691,13 @@ fn ProjectLowering::is_text(self : ProjectLowering, e : @syntax.Expr) -> Bool {
       args=_,
       ..
     ) => self.is_text(receiver)
+    Apply(func=Ident(id={ name: Ident(name~), .. }, ..), ..) =>
+      self.context.string_funcs.contains(name)
+    DotApply(
+      self=DotApply(self=input, method_name={ name: "next", .. }, ..),
+      method_name={ name: "unwrap_or", .. },
+      ..
+    ) => self.text_split(input)
     _ => false
   }
 }
@@ -1683,4 +1864,232 @@ fn ProjectLowering::text_option(
       self.records.get(name) == Some("$text_option")
     _ => false
   }
+}
+
+///|
+/// Only typed declarations participate in effect lowering. In particular a
+/// static method is not a free function with the same last identifier.
+fn ProjectLowering::safe_call(
+  self : ProjectLowering,
+  name : String,
+  args : @list.List[@syntax.Argument],
+) -> Bool {
+  if self.context.signatures.get(name) is Some(signature) {
+    if !(rust_lookup_call(name) is None) {
+      return false
+    }
+    // Passing a nested container by value would either move a live alias
+    // or require the deep Vec::clone which broke the original sharing.
+    if signature.decl_params is Some(ps) {
+      if ps.iter().any(p => p is Positional(ty=None | Some(Arrow(..)), ..)) {
+        return false
+      }
+      for p in ps {
+        if p
+          is (Positional(
+            ty=Some(Name(constr_id={ id: Ident(name=ty), .. }, ..)),
+            ..
+          )
+          | Labelled(
+            ty=Some(Name(constr_id={ id: Ident(name=ty), .. }, ..)),
+            ..
+          )
+          | Optional(
+            ty=Some(Name(constr_id={ id: Ident(name=ty), .. }, ..)),
+            ..
+          )
+          | QuestionOptional(
+            ty=Some(Name(constr_id={ id: Ident(name=ty), .. }, ..)),
+            ..
+          )) {
+          if ty is ("Array" | "Map" | "ArrayView") ||
+            (ty == "Json" && !self.context.external_decls.contains(name)) {
+            return false
+          }
+        }
+      }
+    }
+    return true
+  }
+  match name {
+    "ignore" => args is More(_, tail=Empty)
+    "println" =>
+      args is More({ kind: Positional, value, }, tail=Empty) &&
+      (
+        self.is_text(value) ||
+        self.integer_width(value) is Some(_) ||
+        value is Constant(c=Bool(_) | Char(_), ..) ||
+        (
+          value is Ident(id={ name: Ident(name=id), .. }, ..) &&
+          self.records.get(id) is Some("Char" | "Bool")
+        )
+      )
+    _ => false
+  }
+}
+
+///|
+fn ProjectLowering::text_split(
+  self : ProjectLowering,
+  e : @syntax.Expr,
+) -> Bool {
+  e is DotApply(self=input, method_name={ name: "split", .. }, ..) &&
+  self.is_text(input)
+}
+
+///|
+fn ProjectLowering::safe_method(
+  self : ProjectLowering,
+  e : @syntax.Expr,
+  operation : String,
+) -> Bool {
+  let receiver = match e {
+    Ident(id={ name: Ident(name~), .. }, ..) =>
+      self.records.get(name).unwrap_or("")
+    _ => ""
+  }
+  // Only synchronously dispatched, explicitly effect-free methods
+  // with an exact self type can bypass the primitive method allow list.
+  if self.context.signatures.get(receiver + "::" + operation) is Some(decl) {
+    return receiver != "" &&
+      rust_lookup_method(operation) == "" &&
+      decl.error_type is (NoErrorType | Noraise(..)) &&
+      decl.is_async is None &&
+      decl.decl_params
+      is Some(
+        More(
+          Positional(
+            ty=Some(Name(constr_id={ id: Ident(name=ty), .. }, ..)),
+            ..
+          ),
+          tail=rest,
+        ),
+      ) &&
+      ty == receiver &&
+      rest
+      .iter()
+      .all(p => {
+        p
+        is Positional(
+          ty=Some(
+            Name(
+              constr_id={
+                id: Ident(
+                  name="Int"
+                  | "Int32"
+                  | "Int64"
+                  | "Bool"
+                  | "Char"
+                  | "Byte",
+                ),
+                ..
+              },
+              ..
+            ),
+          ),
+          ..
+        )
+      })
+  }
+  if e is Ident(id={ name: Ident(name~), .. }, ..) {
+    if self.maps.contains(name) {
+      return operation is ("get" | "length")
+    }
+    if self.char_vectors.contains(name) {
+      return operation is ("length" | "all")
+    }
+    if receiver == "$fresh_vec" && operation == "push" {
+      return true
+    }
+    if self.collections.contains(name) || receiver == "Array" {
+      return operation is ("length" | "is_empty") ||
+        (self.text_arrays.get(name) == Some(true) && operation == "all")
+    }
+  }
+  if self.is_text(e) {
+    return operation
+      is ("length"
+      | "is_empty"
+      | "trim"
+      | "trim_start"
+      | "trim_end"
+      | "to_owned"
+      | "to_string"
+      | "find"
+      | "has_prefix"
+      | "has_suffix"
+      | "contains"
+      | "strip_prefix"
+      | "strip_suffix"
+      | "replace"
+      | "replace_all"
+      | "iter"
+      | "split")
+  }
+  if self.integer_width(e) is Some(_) {
+    return operation is ("min" | "to_string")
+  }
+  match e {
+    Apply(func=Ident(id={ name: Ident(name~), .. }, ..), ..) if self.context.collection_funcs.contains(
+        name,
+      ) => operation == "is_empty"
+    Apply(func=Ident(id={ name: Dot(pkg="env", id="now"), .. }, ..), ..) =>
+      operation == "to_double"
+    Ident(id={ name: Ident(name~), .. }, ..) if self.records.contains(name) =>
+      match receiver {
+        "StringBuilder" =>
+          operation is ("write_char" | "write_string" | "to_string")
+        "Byte" | "UInt16" | "Char" => operation is ("to_int" | "to_string")
+        _ => false
+      }
+    Constant(c=Char(_), ..) => operation is ("to_int" | "to_string")
+    Constant(c=Bool(_), ..) => operation == "to_string"
+    ArrayGet(array~, ..) if self.is_text(array) => operation == "to_int"
+    Field(
+      record=Ident(id={ name: Ident(name~), .. }, ..),
+      accessor=Label(key),
+      ..
+    ) =>
+      operation == "length" &&
+      self.records.contains(name) &&
+      self.context.string_fields.contains((self.records[name], key.name))
+    DotApply(
+      self=input,
+      method_name={ name: "strip_prefix" | "strip_suffix", .. },
+      ..
+    ) => operation == "unwrap_or" && self.is_text(input)
+    DotApply(self=input, method_name={ name: "next", .. }, ..) =>
+      operation == "unwrap_or" && self.text_split(input)
+    DotApply(self=input, method_name={ name: "split", .. }, ..) =>
+      self.is_text(input) && operation is ("next" | "map" | "filter")
+    DotApply(self=input, method_name={ name: "iter", .. }, ..) =>
+      self.is_text(input) && operation is ("all" | "filter")
+    DotApply(
+      self=DotApply(self=input, method_name={ name: "iter", .. }, ..),
+      method_name={ name: "filter", .. },
+      ..
+    ) => operation == "collect" && self.is_text(input)
+    DotApply(self=input, method_name={ name: "filter", .. }, ..) if self.text_split(
+        input,
+      ) => operation == "map"
+    DotApply(self=input, method_name={ name: "map", .. }, ..) =>
+      operation == "collect" &&
+      (
+        self.text_split(input) ||
+        (
+          input is DotApply(self=raw, method_name={ name: "filter", .. }, ..) &&
+          self.text_split(raw)
+        )
+      )
+    _ => false
+  }
+}
+
+///|
+fn ProjectLowering::bound_name(self : ProjectLowering, name : String) -> Bool {
+  self.strings.contains(name) ||
+  self.records.contains(name) ||
+  self.collections.contains(name) ||
+  self.maps.contains(name) ||
+  self.context.signatures.contains(name)
 }

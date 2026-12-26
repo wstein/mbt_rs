@@ -174,3 +174,65 @@ fn main() {
 RS
 rustc --edition 2024 order.rs -o order
 ./order
+
+# Compare typed method calls in generated Rust and native MoonBit. Run both
+# programs on the same Unicode, nonmatching and empty strings.
+cat > answer.mbt <<'MBT'
+fn examples(n : Int, text : String) -> Unit {
+  println(n)
+  println(text.length())
+  println(n.min(2))
+  println(text.trim().to_owned())
+  println(if text.has_prefix("test") { 1 } else { 0 })
+  println(text.replace(old="a", new="X"))
+  println(text.replace_all(old="a", new="X"))
+  println(if text.contains("🌊") { 1 } else { 0 })
+}
+MBT
+"$tool" project.json
+cat > examples.rs <<'RS'
+include!("rust/src/generated/answer.rs");
+fn main() {
+    examples(51, "test aba🌊".into());
+    examples(-7, "  foo \t".into());
+    examples(0, String::new());
+}
+RS
+rustc --edition 2024 examples.rs -o examples
+./examples > actual
+cp answer.mbt reference.mbtx
+cat >> reference.mbtx <<'MBT'
+fn main {
+  examples(51, "test aba🌊")
+  examples(-7, "  foo \t")
+  examples(0, "")
+}
+MBT
+moon run --target native reference.mbtx > expected
+test "$(wc -l < expected)" -eq 24
+diff -u expected actual
+sed 's/\.min(2)/.max(2)/' rust/src/generated/answer.rs > wrong-receiver.rs
+sed 's@rust/src/generated/answer.rs@wrong-receiver.rs@' examples.rs > incorrect.rs
+rustc --edition 2024 incorrect.rs -o incorrect
+./incorrect > mutated-output
+if cmp -s expected mutated-output; then
+    echo 'inverted minimum escaped the receiver comparison' >&2
+    exit 1
+fi
+
+# MoonBit compares the length before the code units. A Rust Vec<String>
+# would put "aa" before "z". Keep the incompatible operation visible.
+cat > answer.mbt <<'MBT'
+fn ordered() -> Array[String] {
+  let words = ["ba", "z", "aa", "🌊", "a", "\u{e000}"]
+  words.sort()
+  words
+}
+MBT
+"$tool" project.json
+grep -Fq 'compile_error!(' rust/src/generated/answer.rs
+grep -Fq 'words.sort()' rust/src/generated/answer.rs
+cp answer.mbt sorting.mbtx
+echo 'fn main { println(ordered().join("|")) }' >> sorting.mbtx
+moon run --target native sorting.mbtx > sorted
+test "$(cat sorted)" = "a|z|$(printf '\356\200\200')|aa|ba|🌊"

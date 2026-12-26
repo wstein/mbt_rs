@@ -882,6 +882,40 @@ fn publish_project(
     }
   }
   let effects = project_effects(impls, interfaces)
+  // Imported signatures are evidence for adapter arguments. Local
+  // definitions shadow the adapter ABI and keep their own parameter types.
+  for api in interfaces {
+    for name, params in project_context(api).function_params {
+      if !context.function_params.contains(name) {
+        context.function_params[name] = params
+        context.external_decls[name] = true
+      }
+    }
+  }
+  for name, signature in effects.declarations {
+    context.signatures[name] = signature
+    if signature.return_type
+      is Some(
+        Name(
+          constr_id={ id: Ident(name="Array"), .. },
+          tys=More(
+            Name(constr_id={ id: Ident(name="String"), .. }, ..),
+            tail=Empty,
+          ),
+          ..
+        ),
+      ) {
+      context.text_collections.push(name)
+    }
+    if signature.return_type
+      is Some(Name(constr_id={ id: Ident(name="Array"), .. }, ..)) {
+      context.collection_funcs.push(name)
+    }
+    if signature.return_type
+      is Some(Name(constr_id={ id: Ident(name="String"), .. }, ..)) {
+      context.string_funcs.push(name)
+    }
+  }
   let mut emitted_scope = false
   for parsed in impls {
     index += 1

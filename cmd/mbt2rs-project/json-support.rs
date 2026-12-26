@@ -58,21 +58,21 @@ impl std::fmt::Display for Json {
     }
 }
 
-fn op_value(record: Json, key: &str) -> Option<Json> {
+fn op_value(record: &Json, key: &str) -> Option<Json> {
     if let Json::Fields(fields) = record {
         fields.get(key).cloned()
     } else {
         None
     }
 }
-fn op_text(record: Json, key: &str) -> String {
+fn op_text(record: &Json, key: &str) -> String {
     if let Some(Json::Text(value)) = op_value(record, key) {
         value
     } else {
         String::new()
     }
 }
-fn op_array(record: Json, key: &str) -> Vec<Json> {
+fn op_array(record: &Json, key: &str) -> Vec<Json> {
     if let Some(Json::Values(values)) = op_value(record, key) {
         values
     } else {

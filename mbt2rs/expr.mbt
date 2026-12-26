@@ -587,6 +587,11 @@ fn rust_print_expr(
       rust_print_expr(buf, self)
       buf.write_string(".await")
     }
+    DotApply(self~, method_name={ name: "$borrow", .. }, ..) => {
+      buf.write_string("&(")
+      rust_print_expr(buf, self)
+      buf.write_char(')')
+    }
     DotApply(self~, method_name={ name: "$propagate", .. }, ..) => {
       rust_print_expr(buf, self)
       buf.write_char('?')
