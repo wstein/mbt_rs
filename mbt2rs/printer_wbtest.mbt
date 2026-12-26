@@ -1039,7 +1039,10 @@ test "rust: a reserved qualified package name uses a raw identifier" {
 test "rust: defer preserves cleanup hint and all following statements" {
   assert_roundtrip(
     "fn finish() -> Int { defer cleanup(); let value = compute(); value }",
-    ["TODO(transpile): defer expression", "cleanup()", "let value = compute();", "value"],
+    [
+      "TODO(transpile): defer expression", "cleanup()", "let value = compute();",
+      "value",
+    ],
   )
 }
 

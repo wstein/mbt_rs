@@ -2,6 +2,7 @@
 /// A String is not IntoIterator in Rust. Only use chars() when the signature
 /// identifies a string. Arrays and maps keep their own iteration protocols.
 priv struct ProjectLowering {
+  text_arrays : Map[String, Bool]
   char_vectors : Array[String]
   collections : Array[String]
   strings : Array[String]
@@ -18,18 +19,66 @@ priv struct ProjectLowering {
 
 ///|
 impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
+  // Rust compares strings lexicographically. Only order operands when
+  // both lower to a known numeric width or a character comparison.
+  if expr
+    is Infix(
+      op={ name: Ident(name="<" | ">" | "<=" | ">="), .. },
+      lhs~,
+      rhs~,
+      loc~,
+    ) &&
+    !self.proven_order(lhs, rhs) {
+    return Hole(kind=Incomplete, loc~)
+  }
+  if expr is MultilineString(elems~, loc~) {
+    // Normalize every interpolation with the same argument proof as an
+    // ordinary string. A missing expression rejects its whole declaration.
+    let mut invalid = false
+    let lines = elems.map(fn(line) {
+      if line is Interp(parts) {
+        let item = @syntax.Expr::Interp(elems=parts, loc~)
+        if @syntax.MapVisitor::visit_Expr(self, item)
+          is Interp(elems=lowered, ..) {
+          return @syntax.MultilineStringElem::Interp(lowered)
+        }
+        invalid = true
+      }
+      line
+    })
+    if invalid {
+      return Hole(kind=Incomplete, loc~)
+    }
+    return MultilineString(elems=lines, loc~)
+  }
+  if expr is Interp(elems~, loc~) {
+    for elem in elems {
+      let argument = match elem {
+        Expr(expr~, ..) => Some(expr)
+        Source(src) => interpolation_expr(src.source)
+        Literal(..) => None
+      }
+      if argument is Some(value) &&
+        !self.is_text(value) &&
+        self.integer_width(value) is None &&
+        !(value is Constant(c=Bool(_) | Char(_), ..)) {
+        return Hole(kind=Incomplete, loc~)
+      }
+    }
+  }
+  let map_depth = self.maps.length()
   if expr
     is Let(pattern=Constraint(pat=Var(binder), ty=Name(constr_id~, ..), ..), ..) &&
     constr_id.id is Ident(name="Map") {
     self.maps.push(binder.name)
   }
-  if expr
-    is Let(
-      pattern=Var(binder),
-      expr=DotApply(method_name={ name: "copy", .. }, ..),
-      ..
-    ) {
-    self.maps.push(binder.name)
+  match expr {
+    DotApply(self=receiver, loc~, ..) if self.copied_receiver(receiver) =>
+      return Hole(kind=Incomplete, loc~)
+    ArraySet(array~, loc~, ..) | Mutate(record=array, loc~, ..) if self.copied_receiver(
+        array,
+      ) => return Hole(kind=Incomplete, loc~)
+    _ => ()
   }
   let loop_depth = self.iter_vars.length()
   if expr is ForEach(patterns~, ..) {
@@ -211,6 +260,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
   let string_depth = self.strings.length()
   if expr is Let(pattern=Var(binder), expr=value, ..) &&
     (
+      self.is_text(value) ||
       (
         value is Ident(id={ name: Ident(name=other), .. }, ..) &&
         self.strings.contains(other)
@@ -237,10 +287,34 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
   }
   // Keep the numeric fact lexical. A shadowing nonnumeric binder must
   // not reuse an outer proof for an operation on a different type.
+  let text_binding = match expr {
+    Let(pattern=Var(binder), expr=value, ..)
+    | LetMut(binder~, expr=value, ..) =>
+      Some(
+        (
+          binder.name,
+          self.text_arrays.get(binder.name),
+          self.collects_strings(value),
+        ),
+      )
+    _ => None
+  }
+  if text_binding is Some((name, _, is_strings)) {
+    self.text_arrays[name] = is_strings
+  }
   let binding_fact = match expr {
     Let(pattern=Var(binder), expr=value, ..)
     | LetMut(binder~, expr=value, ..) =>
-      Some((binder.name, self.integer_width(value)))
+      Some(
+        (
+          binder.name,
+          if self.copied_receiver(value) {
+            Some("$indexed")
+          } else {
+            self.integer_width(value)
+          },
+        ),
+      )
     _ => None
   }
   let previous_type = if binding_fact is Some((name, width)) {
@@ -284,6 +358,15 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       None => self.records.remove(name)
     }
   }
+  if text_binding is Some((name, previous, _)) {
+    match previous {
+      None => self.text_arrays.remove(name)
+      Some(old) => self.text_arrays[name] = old
+    }
+  }
+  while self.maps.length() > map_depth {
+    ignore(self.maps.pop())
+  }
   while self.char_vectors.length() > char_depth {
     ignore(self.char_vectors.pop())
   }
@@ -305,6 +388,16 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       let update = @syntax.Expr::Infix(op~, lhs~, rhs~, loc~)
       Assign(var_~, expr=self.lower_arithmetic(update), augmented_by=None, loc~)
     }
+    Let(
+      pattern=Constraint(
+        pat=Var(binder),
+        ty=Name(constr_id={ id: Ident(name="MbtMap"), .. }, ..) as ty,
+        ..
+      ),
+      expr=init,
+      body~,
+      loc~,
+    ) => LetMut(binder~, ty=Some(ty), expr=init, body~, loc~)
     Infix(..) => self.lower_arithmetic(mapped)
     DotApply(
       self=Ident(id={ name: Ident(name~), .. }, ..) as value,
@@ -332,6 +425,16 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
     DotApply(self=input, method_name={ name: "iter", .. }, args=Empty, ..) if input
       is Ident(id={ name: Ident(name~), .. }, ..) &&
       self.strings.contains(name) => rust_method(input, "chars", [])
+    DotApply(
+      self=input,
+      method_name={ name: "trim" | "trim_start" | "trim_end" as trim, .. },
+      args=Empty,
+      return_self=false,
+      loc~,
+    ) =>
+      rust_method(input, "$" + trim, [
+        @syntax.Expr::Constant(c=String("\\t\\n\\r "), loc~),
+      ])
     DotApply(
       self=input,
       method_name={ name: "trim" | "trim_start" | "trim_end" as trim, .. },
@@ -504,8 +607,12 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       } else {
         index
       }
-      rust_method(array, "set", [key, rust_method(value, "clone", [])])
+      rust_method(array, "set", [key, value])
     }
+    Field(record=_, accessor=Label(label), loc~) if self.context.map_fields.contains(
+        label.name,
+      ) => Hole(kind=Incomplete, loc~)
+    ArraySet(array=Field(..), loc~, ..) => Hole(kind=Incomplete, loc~)
     Field(
       record=Ident(id={ name: Ident(name~), .. }, ..) as receiver,
       accessor=Label(label),
@@ -523,11 +630,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       args~,
       ..
     ) if self.maps.contains(name) =>
-      rust_method(
-        input,
-        "get",
-        args.iter().map(arg => rust_method(arg.value, "clone", [])).collect(),
-      )
+      rust_method(input, "get", args.iter().map(arg => arg.value).collect())
     DotApply(
       self=input,
       method_name={ name: "unwrap_or", .. },
@@ -810,6 +913,7 @@ fn lower_project_item(
     )
   let visitor = ProjectLowering::{
     collections: [],
+    text_arrays: Map([]),
     char_vectors: [],
     strings,
     iter_vars: [],
@@ -867,10 +971,10 @@ priv struct ProjectContext {
   checked_slice_used : Ref[Bool]
   clock_used : Ref[Bool]
   map_used : Ref[Bool]
-  shared_records : Array[String]
   collection_funcs : Array[String]
   string_funcs : Array[String]
   string_fields : Map[(String, String), Bool]
+  map_fields : Map[String, Bool]
   owned_fields : Map[(String, String), Bool]
   function_params : Map[String, Array[String]]
   records : Array[(String, Array[String])]
@@ -881,10 +985,10 @@ priv struct ProjectContext {
 ///|
 fn project_context(impls : @syntax.Impls) -> ProjectContext {
   let records = []
-  let shared_records = []
   let collection_funcs = []
   let string_funcs = []
   let string_fields : Map[(String, String), Bool] = Map([])
+  let map_fields : Map[String, Bool] = Map([])
   let owned_fields : Map[(String, String), Bool] = Map([])
   let function_params : Map[String, Array[String]] = Map([])
   let unit_errors : Map[String, String] = Map([])
@@ -921,10 +1025,10 @@ fn project_context(impls : @syntax.Impls) -> ProjectContext {
           }
           if field.ty is Name(constr_id~, ..) &&
             constr_id.id is Ident(name="Map") {
-            shared_records.push(decl.tycon)
+            map_fields[field.name.label] = true
           }
           if field.ty is Name(constr_id~, ..) &&
-            constr_id.id is Ident(name="String" | "Map") {
+            constr_id.id is Ident(name="String") {
             owned_fields[(decl.tycon, field.name.label)] = true
           }
         }
@@ -945,7 +1049,6 @@ fn project_context(impls : @syntax.Impls) -> ProjectContext {
     }
   }
   {
-    shared_records,
     records,
     unit_errors,
     slice_used: Ref(false),
@@ -953,6 +1056,7 @@ fn project_context(impls : @syntax.Impls) -> ProjectContext {
     clock_used: Ref(false),
     map_used: Ref(false),
     owned_fields,
+    map_fields,
     string_fields,
     collection_funcs,
     string_funcs,
@@ -1066,6 +1170,9 @@ impl @syntax.IterVisitor for ProjectAudit with fn visit_Expr(self, expr) {
     // String slices were replaced by UTF-16 helpers during lowering. A
     // remaining slice has no proven Rust index width or ownership policy.
     ArrayGetSlice(..) => self.reject = true
+    Hole(..) => self.reject = true
+    Infix(op={ name: Ident(name="/" | "<<" | ">>"), .. }, ..) =>
+      self.reject = true
     Assign(augmented_by=Some(_), ..) | Mutate(augmented_by=Some(_), ..) =>
       self.reject = true
     Infix(op={ name: Ident(name="+" | "-" | "*"), .. }, ..) =>
@@ -1150,8 +1257,9 @@ fn ProjectLowering::integer_width(
       method_name={ name: "length", .. },
       args=Empty,
       ..
-    ) if self.strings.contains(name) || self.collections.contains(name) =>
-      Some("i32")
+    ) if self.strings.contains(name) ||
+      self.collections.contains(name) ||
+      self.maps.contains(name) => Some("i32")
     If(cond=Is(expr=value, pat~, ..), ifso~, ifnot=Some(other), ..) if self.is_string_search(
         value,
       ) &&
@@ -1283,12 +1391,31 @@ fn ProjectLowering::with_index(
 ///|
 fn ProjectLowering::is_text(self : ProjectLowering, e : @syntax.Expr) -> Bool {
   match e {
+    ArrayGetSlice(array~, ..) | Group(expr=array, ..) => self.is_text(array)
+    If(ifso~, ifnot=Some(other), ..) =>
+      self.is_text(ifso) && self.is_text(other)
+    DotApply(
+      self=receiver,
+      method_name={ name: "replace" | "replace_all", .. },
+      ..
+    ) => self.is_text(receiver)
+    ArrayGet(array=Ident(id={ name: Ident(name~), .. }, ..), ..) =>
+      self.text_arrays.get(name) == Some(true)
     Constant(c=String(_), ..) => true
     Ident(id={ name: Ident(name~), .. }, ..) => self.strings.contains(name)
     DotApply(
       self=receiver,
-      method_name={ name: "trim_start" | "trim_end" | "trim" | "to_owned", .. },
-      args=Empty,
+      method_name={
+        name: "$trim_start"
+        | "$trim_end"
+        | "$trim"
+        | "trim_start"
+        | "trim_end"
+        | "trim"
+        | "to_owned",
+        ..
+      },
+      args=_,
       ..
     ) => self.is_text(receiver)
     _ => false
@@ -1321,5 +1448,113 @@ fn ProjectLowering::lower_arithmetic(
       )
     }
     _ => mapped
+  }
+}
+
+///|
+/// A syntactically valid comparison may be a string comparison. Rust's
+/// ordering is unsuitable for a string of a different width. Accept
+/// only a jointly known fixed-width operation, or a code-unit literal.
+fn ProjectLowering::proven_order(
+  self : ProjectLowering,
+  lhs : @syntax.Expr,
+  rhs : @syntax.Expr,
+) -> Bool {
+  if self.is_text(lhs) || self.is_text(rhs) {
+    return false
+  }
+  if lhs is Constant(c=Char(_), ..) || rhs is Constant(c=Char(_), ..) {
+    return true
+  }
+  let l = self.integer_width(lhs)
+  let r = self.integer_width(rhs)
+  if l is Some(_) && l == r {
+    return true
+  }
+  // A numeric literal constrains a valid comparison to a numeric type.
+  lhs
+  is Constant(
+    c=Int(_)
+    | Int64(_)
+    | UInt(_)
+    | UInt64(_)
+    | Double(_)
+    | Float(_),
+    ..
+  ) ||
+  rhs
+  is Constant(
+    c=Int(_)
+    | Int64(_)
+    | UInt(_)
+    | UInt64(_)
+    | Double(_)
+    | Float(_),
+    ..
+  )
+}
+
+///|
+/// A string split followed by a pointwise owned copy yields plain strings.
+/// Other collection element types need actual type evidence.
+fn ProjectLowering::collects_strings(
+  self : ProjectLowering,
+  e : @syntax.Expr,
+) -> Bool {
+  guard e
+    is DotApply(
+      self=DotApply(
+        self=input,
+        method_name={ name: "map", .. },
+        args=More(
+          {
+            value: Function(
+              func={
+                parameters: More(Positional(binder~, ..), tail=Empty),
+                body: DotApply(
+                  self=Ident(id={ name: Ident(name~), .. }, ..),
+                  method_name={ name: "to_owned", .. },
+                  args=Empty,
+                  ..
+                ),
+                ..
+              },
+              ..
+            ),
+            ..
+          },
+          tail=Empty,
+        ),
+        ..
+      ),
+      method_name={ name: "collect", .. },
+      args=Empty,
+      ..
+    ) &&
+    name == binder.name else {
+    return false
+  }
+  let source = match input {
+    DotApply(self=stream, method_name={ name: "filter", .. }, ..) => stream
+    _ => input
+  }
+  source is DotApply(self=receiver, method_name={ name: "split", .. }, ..) &&
+  self.is_text(receiver)
+}
+
+///|
+/// Remember the origin through aliases as well as a direct index.
+/// Only a proven code unit or a collected owned String may be copied.
+fn ProjectLowering::copied_receiver(
+  self : ProjectLowering,
+  e : @syntax.Expr,
+) -> Bool {
+  match e {
+    ArrayGet(array~, ..) => !self.is_text(e) && !self.is_text(array)
+    Group(expr~, ..) | Constraint(expr~, ..) | Field(record=expr, ..) =>
+      self.copied_receiver(expr)
+    Ident(id={ name: Ident(name~), .. }, ..) =>
+      self.records.get(name) == Some("$indexed")
+    _ => false
   }
 }

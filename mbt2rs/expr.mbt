@@ -804,7 +804,10 @@ fn rust_print_expr(
       let args : Array[RustWriter] = []
       for e in elems {
         match e {
-          Literal(repr~, ..) => buf.write_string(repr)
+          Literal(repr~, ..) =>
+            buf.write_string(
+              repr.replace_all(old="{", new="{{").replace_all(old="}", new="}}"),
+            )
           Expr(expr~, ..) => {
             buf.write_string("{}")
             let arg_buf = RustWriter::new()
@@ -830,47 +833,35 @@ fn rust_print_expr(
       }
       buf.write_char(')')
     }
-    MultilineString(elems~, ..) => {
-      // Convert to concat! of lines or a single string
-      buf.write_string("concat!(")
+    MultilineString(elems~, loc~) => {
+      // concat! accepts literals only. Interpolation returns an owned
+      // value, so combine the owned lines with a single newline separator.
+      buf.write_char('[')
       let mut first = true
-      for e in elems {
+      for line in elems {
         if !first {
-          buf.write_string(", \"\\n\", ")
+          buf.write_string(", ")
         }
         first = false
-        match e {
+        match line {
           String(s) => {
             buf.write_char('"')
-            buf.write_string(s)
-            buf.write_char('"')
+            buf.write_string(
+              s
+              .replace_all(old="\\", new="\\\\")
+              .replace_all(old="\"", new="\\\""),
+            )
+            buf.write_string("\".to_owned()")
           }
-          Interp(interp_elems) => {
-            // Lines with interpolation become format!()
-            buf.write_string("&format!(\"")
-            let args : Array[RustWriter] = []
-            for ie in interp_elems {
-              match ie {
-                Literal(repr~, ..) => buf.write_string(repr)
-                Expr(expr~, ..) => {
-                  buf.write_string("{}")
-                  let arg_buf = RustWriter::new()
-                  rust_print_expr(arg_buf, expr)
-                  args.push(arg_buf)
-                }
-                Source(_) => ()
-              }
-            }
-            buf.write_char('"')
-            for arg in args {
-              buf.write_string(", ")
-              buf.write_string(arg.to_string())
-            }
-            buf.write_char(')')
-          }
+          Interp(parts) =>
+            rust_print_expr(
+              buf,
+              @syntax.Expr::Interp(elems=parts, loc~),
+              indent~,
+            )
         }
       }
-      buf.write_char(')')
+      buf.write_string("].join(\"\\n\")")
     }
     LexScan(..) =>
       rust_todo(

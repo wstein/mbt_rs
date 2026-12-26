@@ -43,7 +43,6 @@ fn rust_print_impl(
   buf : RustWriter,
   impl_ : @syntax.Impl,
   project~ : Bool = false,
-  shared~ : Array[String] = [],
 ) -> Unit {
   match impl_ {
     TopFuncDef(fun_decl~, decl_body~, ..) => {
@@ -57,7 +56,6 @@ fn rust_print_impl(
         buf,
         fun_decl,
         project~,
-        shared~,
         mutable_receiver=project && rust_body_has_mutation(decl_body),
       )
       rust_print_decl_body(
@@ -325,7 +323,6 @@ fn rust_print_fun_decl(
   decl : @syntax.FunDecl,
   mutable_receiver~ : Bool = false,
   project~ : Bool = false,
-  shared~ : Array[String] = [],
 ) -> Unit {
   rust_print_visibility(buf, decl.vis)
   match decl.is_async {
@@ -340,7 +337,6 @@ fn rust_print_fun_decl(
       rust_print_parameters(
         buf,
         params,
-        shared~,
         receiver=project && decl.type_name is Some(_),
         mutable_receiver~,
       )
@@ -762,7 +758,6 @@ fn rust_print_parameters(
   params : @list.List[@syntax.Parameter],
   receiver~ : Bool = false,
   mutable_receiver~ : Bool = false,
-  shared~ : Array[String] = [],
 ) -> Unit {
   let mut first = true
   for p in params {
@@ -781,11 +776,6 @@ fn rust_print_parameters(
         match ty {
           Some(t) => {
             buf.write_string(": ")
-            if t is Name(constr_id~, ..) &&
-              constr_id.id is Ident(name~) &&
-              shared.contains(name) {
-              buf.write_char('&')
-            }
             rust_print_type(buf, t)
           }
           None => ()
@@ -886,6 +876,11 @@ fn publish_project(
   let mut emitted_clock = false
   let mut emitted_prefix = false
   let context = project_context(impls)
+  for interface in interfaces {
+    for name, _ in project_context(interface).map_fields {
+      context.map_fields[name] = true
+    }
+  }
   let effects = project_effects(impls, interfaces)
   let mut emitted_scope = false
   for parsed in impls {
@@ -901,13 +896,19 @@ fn publish_project(
     }
     let inside = notes.next
     effects.rejected = false
-    let lowered = @syntax.MapVisitor::visit_Impl(
-      effects,
-      lower_project_item(item, context),
-    )
-    rust_print_impl(buf, lowered, project=true, shared=context.shared_records)
+    let approved = audited_source(item)
+    let lowered = if approved {
+      let result = @syntax.MapVisitor::visit_Impl(
+        effects,
+        lower_project_item(item, context),
+      )
+      rust_print_impl(buf, result, project=true)
+      Some(result)
+    } else {
+      None
+    }
     let preview = buf.to_string()
-    if effects.needs_scope && !emitted_scope {
+    if approved && effects.needs_scope && !emitted_scope {
       emitted_scope = true
       out.write_string(receiver_scope_runtime)
       out.write_char('\n')
@@ -924,7 +925,7 @@ fn publish_project(
     }
     if context.map_used.val && !emitted_map {
       emitted_map = true
-      out.write_string(shared_map_runtime)
+      out.write_string(owned_map_runtime)
       out.write_char('\n')
     }
     if context.slice_used.val && !emitted_slice {
@@ -944,9 +945,9 @@ fn publish_project(
     out.write_string(
       "// MoonBit declaration \{index}, line \{loc.start.lnum}\n",
     )
-    if !audited_source(item) ||
+    if lowered is None ||
       effects.rejected ||
-      project_rejects(lowered) ||
+      (lowered is Some(result) && project_rejects(result)) ||
       preview.contains("\u0000") ||
       preview.is_empty() {
       if document is Some(doc) {

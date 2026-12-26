@@ -128,3 +128,47 @@ fn main() { assert_eq!(answer(), 41); }
 RS
 rustc --edition 2024 typed.rs -o typed
 ./typed
+cat > answer.mbt <<'MBT'
+fn anchor(s : String) -> String { "{{\{s}}}" }
+fn exact() -> String {
+  #|a\nb
+}
+fn trimmed(s : String) -> String { s.trim().to_owned() }
+fn interpolated(s : String) -> String {
+  $|{{\{s}}}
+}
+fn fill() -> String {
+  let m : Map[String, Int] = Map([])
+  m["z"] = 1
+  m["y"] = 2
+  m["x"] = 3
+  m["w"] = 4
+  m["v"] = 5
+  m["x"] = 9
+  let out = StringBuilder()
+  for k, v in m {
+    out.write_string(k)
+    out.write_string(v.to_string())
+  }
+  out.to_string()
+}
+fn lookup() -> Int {
+  let m : Map[String, Int] = { "z": 7, "a": 3 }
+  m["z"] = 9
+  match m.get("z") { Some(v) => v; None => 0 }
+}
+MBT
+"$tool" project.json
+cat > order.rs <<'RS'
+include!("rust/src/generated/answer.rs");
+fn main() {
+    assert_eq!(anchor("x".into()), "{{x}}");
+    assert_eq!(exact(), "a\\nb");
+    assert_eq!(trimmed(" \t\u{a0}value\u{a0}\r\n".into()), "\u{a0}value\u{a0}");
+    assert_eq!(interpolated("x".into()), "{{x}}");
+    assert_eq!(fill(), "z1y2x9w4v5");
+    assert_eq!(lookup(), 9);
+}
+RS
+rustc --edition 2024 order.rs -o order
+./order

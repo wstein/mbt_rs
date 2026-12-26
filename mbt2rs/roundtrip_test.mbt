@@ -385,3 +385,132 @@ test "compound updates use the assigned local width and reject unknown fields" {
     )
   }
 }
+
+///|
+test "receiver, try, formatting and ordering gaps fail with the original" {
+  for
+    source in [
+      "fn f() -> Unit { let g : Array[Array[Int]] = [[1], [2]]; g[0].push(9) }",
+      "fn f() -> Unit { let g : Array[Array[Int]] = [[1], [2]]; g[0][0] = 7 }", "suberror E { Bad }\nfn g(x : Int) -> Int raise E { x }\nfn f(x : Int) -> Int raise E { let r = { if x > 1 { raise Bad }; g(x) } catch { _ => 7 }; r }",
+      "fn less(x : String, y : String) -> Bool { x < y }", "fn greater(x : String, y : String) -> Bool { x >= y }",
+      "fn flip(n : Int) -> Int { -n }", "fn quotient(a : Int, b : Int) -> Int { a / b }",
+      "fn shift(a : Int, b : Int) -> Int { a << b }", "fn down(a : Int, b : Int) -> Int { a >> b }",
+      "fn upper(s : String) -> String { s.to_upper() }", "fn number(n : Double) -> String { \"\\{n}\" }",
+    ] {
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+    assert_eq(diagnostics.length(), 0, msg=source)
+    let result = @mbt2rs.to_rust_project(items, source)
+    assert_true(result.contains("compile_error!("), msg=result)
+    assert_true(@mbt2rs.to_rust(items).contains("compile_error!("), msg=result)
+  }
+}
+
+///|
+test "raw text and interpolation literals survive the target string grammar" {
+  let source = "fn show(s : String) -> String { \"{{\\{s}}}\" }\nfn raw() -> String {\n  #|a\\nb\n}"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let result = @mbt2rs.to_rust_project(items, source)
+  assert_true(result.contains("{{{{{}}}}}"), msg=result)
+  assert_true(result.contains("a\\\\nb"), msg=result)
+}
+
+///|
+test "ordering at unknown joins keeps the declaration; signed integers still compare" {
+  let source = "fn less(x : String, y : String, yes : Bool) -> Bool { let a = if yes { x } else { y }; let b = if yes { y } else { x }; a < b }"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let result = @mbt2rs.to_rust_project(items, source)
+  assert_true(
+    result.contains("compile_error!(") && result.contains(source),
+    msg=result,
+  )
+  let input = "fn less(a : Int, b : Int) -> Bool { a < b }"
+  let (good, _) = @moonbitlang/parser.parse_string(input)
+  assert_true(@mbt2rs.to_rust_project(good, input).contains("a < b"))
+}
+
+///|
+test "an indexed method spelling alone is not evidence for a string receiver" {
+  let input = "fn update(data : Array[Bag]) -> Unit { data[0].split(\"-\") }"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(input)
+  assert_eq(diagnostics.length(), 0)
+  assert_true(@mbt2rs.to_rust_project(items, input).contains("compile_error!("))
+}
+
+///|
+test "an inferred alias must not hide an indexed update" {
+  for
+    input in [
+      "fn update(data : Array[Array[Int]]) -> Unit { let inner = data[0]; inner.push(4) }",
+      "fn update(data : Array[Array[Int]]) -> Unit { let inner = data[0]; inner[0] = 4 }",
+      "fn update(data : Array[Array[Int]]) -> Unit { let inner = data[0]; let alias = inner; alias.push(4) }",
+    ] {
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(input)
+    assert_eq(diagnostics.length(), 0)
+    let result = @mbt2rs.to_rust_project(items, input)
+    assert_true(
+      result.contains("compile_error!(") && result.contains(input),
+      msg=result,
+    )
+  }
+}
+
+///|
+test "an interpolated line uses an owned expression instead of concat on format" {
+  let input = "fn label(s : String) -> String {\n  $|{{\\{s}}}\n}"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(input)
+  assert_eq(diagnostics.length(), 0)
+  let result = @mbt2rs.to_rust_project(items, input)
+  assert_true(
+    result.contains("{{{{{}}}}}") && !result.contains("concat!(&format!"),
+    msg=result,
+  )
+}
+
+///|
+test "only unshared, freshly allocated, local maps enter the owned runtime" {
+  let source = "fn example() -> Int { let m : Map[String, Int] = Map([]); m[\"a\"] = 4; m.length() }"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let owned = @mbt2rs.to_rust_project(items, source)
+  assert_true(
+    owned.contains("let mut m: MbtMap<String, i32>") &&
+    !owned.contains("Rc<") &&
+    !owned.contains("RefCell") &&
+    !owned.contains(".clone()"),
+    msg=owned,
+  )
+  for
+    input in [
+      "fn receive(m : Map[String, Int]) -> Unit { m[\"a\"] = 3 }", "fn alias() -> Unit { let m : Map[String, Int] = Map([]); let a = m; a[\"a\"] = 1 }",
+      "fn leak() -> Map[String, Int] { let m : Map[String, Int] = Map([]); m }",
+      "struct Boxed { m : Map[String, Int] }", "fn escape() -> Unit { let m : Map[String, Int] = Map([]); take(m) }",
+      "fn capture() -> Unit { let m : Map[String, Int] = Map([]); let f = fn() { m.length() }; () }",
+      "fn literal() -> Int { let m = { \"k\": 3 }; let copy = m; copy.length() }",
+      "fn field(s : Holder) -> Unit { let m : Map[String, Int] = s.m; m[\"k\"] = 2 }",
+    ] {
+    let (tree, reports) = @moonbitlang/parser.parse_string(input)
+    assert_eq(reports.length(), 0, msg=input)
+    let result = @mbt2rs.to_rust_project(tree, input)
+    assert_true(
+      result.contains("compile_error!(") && result.contains(input),
+      msg=result,
+    )
+    assert_true(@mbt2rs.to_rust(tree).contains("compile_error!("))
+  }
+}
+
+///|
+test "typed map fields prevent a receiver copy even if the use site omits Map" {
+  let signature = "struct Registry { entries : Map[String, Int] }"
+  let input = "fn update(registry : Registry) -> Unit { registry.entries[\"x\"] = 1 }"
+  let (defs, problems) = @moonbitlang/parser.parse_string(signature)
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(input)
+  assert_eq(problems.length() + diagnostics.length(), 0)
+  let result = @mbt2rs.to_rust_project(items, input, interfaces=[defs])
+  assert_true(
+    result.contains("compile_error!(") && result.contains(input),
+    msg=result,
+  )
+}

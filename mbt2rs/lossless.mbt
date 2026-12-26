@@ -100,8 +100,19 @@ fn read_source(source : String, impls : @syntax.Impls) -> SourceFile? {
       continue
     }
     // Some nodes expose the same token again under a semantic label.
-    // Deduplicate only coincident intervals. Any other overlap is an error.
+    // A $| interpolation token also owns the scalar spans of its embedded
+    // arguments. Keep that lexical parent once. A crossing overlap, comment
+    // overlap or an embedded token in any other parent remains invalid.
     if previous_token == Some((a, b)) {
+      continue
+    }
+    if a < cursor &&
+      previous_token is Some((left, right)) &&
+      a >= left &&
+      b <= right &&
+      b > a &&
+      tag is Token &&
+      source[left:right].has_prefix("$|") {
       continue
     }
     previous_token = Some((a, b))

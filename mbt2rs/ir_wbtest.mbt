@@ -32,3 +32,23 @@ test "control planning assigns separate success and failure branches" {
   assert_eq(errors.length(), 1)
   assert_true(success is Identity)
 }
+
+///|
+test "line interpolation keeps its physical and abstract shape" {
+  let s = "fn label(s : String) -> String {\n  $|{{\\{s}}}\n}"
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(s)
+  assert_eq(diagnostics.length(), 0)
+  guard items is More(item, ..) else { fail("missing line") }
+  assert_true(audited_source(item), msg=item.json_repr().stringify())
+  let cst = @untyped_cst.parse_structure(s)
+  let (other, errors) = cst.to_impls()
+  assert_eq(errors.length(), 0)
+  guard other is More(candidate, ..) else { fail("no tree") }
+  assert_eq(candidate.json_repr().stringify(), item.json_repr().stringify())
+  let doc = read_source(s, items).unwrap()
+  assert_eq(doc.rebuild(), s)
+  assert_eq(
+    doc.parts.filter(fn(part) { part.raw.has_prefix("$|") }).length(),
+    1,
+  )
+}

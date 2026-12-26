@@ -13,14 +13,14 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Expr(self, expr) {
   let supported = match expr {
     Apply(func=_, args=_, loc=_) => true
     Infix(op=_, lhs=_, rhs=_, loc=_) => true
-    Unary(op=_, expr=_, loc=_) => true
+    Unary(op~, expr=_, loc=_) => !(op.name is Ident(name="-"))
     Array(exprs=_, is_iter~, loc=_) => !is_iter
     ArraySpread(elems=_, is_iter~, loc=_) => !is_iter
     ListComprehension(kind=_, guard_=_, body=_, is_iter=_, loc=_) => false
     ArrayGet(array=_, index=_, loc=_) => true
     ArrayGetSlice(array=_, start_index=_, end_index=_, index_loc=_, loc=_) =>
       true
-    ArraySet(array=_, index=_, value=_, loc=_) => true
+    ArraySet(array~, index=_, value=_, loc=_) => !indexed_receiver(array)
     ArrayAugmentedSet(op=_, array=_, index=_, value=_, loc=_) => false
     Constant(c=_, loc=_) => true
     MultilineString(elems=_, loc=_) => true
@@ -49,10 +49,17 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Expr(self, expr) {
     RecordUpdate(type_name=_, record=_, fields=_, loc=_) => false
     Field(record=_, accessor=_, loc=_) => true
     Method(type_name=_, method_name=_, loc=_) => true
-    DotApply(self=_, method_name=_, args=_, return_self~, loc=_) => !return_self
+    DotApply(self=receiver, method_name~, args=_, return_self~, loc=_) =>
+      !return_self &&
+      !(method_name.name is ("to_upper" | "to_lower")) &&
+      (
+        !indexed_receiver(receiver) ||
+        method_name.name
+        is ("to_int" | "length" | "to_owned" | "clone" | "split")
+      )
     As(expr=_, trait_=_, loc=_) => false
-    Mutate(record=_, accessor=_, field=_, augmented_by~, loc=_) =>
-      augmented_by is None
+    Mutate(record~, accessor=_, field=_, augmented_by~, loc=_) =>
+      augmented_by is None && !indexed_receiver(record)
     Match(expr=_, cases=_, match_loc=_, loc=_) => true
     LexScan(streaming=_, strategy=_, expr=_, match_loc=_, cases=_, loc=_) =>
       false
@@ -96,7 +103,7 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Expr(self, expr) {
       where_clause is None &&
       label is None
     Try(
-      body=_,
+      body~,
       catch_~,
       try_else~,
       has_try=_,
@@ -105,6 +112,7 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Expr(self, expr) {
       else_loc=_,
       loc=_,
     ) =>
+      !raises_in_body(body) &&
       !catch_.is_empty() &&
       catch_
       .iter()
@@ -318,7 +326,17 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Pattern(self, pat) {
 fn audited_source(item : @syntax.Impl) -> Bool {
   let audit = SourceAudit::{ reject: false, }
   @syntax.IterVisitor::visit_Impl(audit, item)
-  !audit.reject
+  if audit.reject {
+    return false
+  }
+  let evidence = LocalMapProof::{
+    owner: None,
+    consumed: false,
+    reject: false,
+    loop_depth: 0,
+  }
+  @syntax.IterVisitor::visit_Impl(evidence, item)
+  !evidence.reject
 }
 
 ///|
@@ -366,4 +384,198 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_FieldDecl(self, field) {
     self.reject = true
   }
   @syntax.IterVisitor::visit_FieldDecl(@syntax.IterVisitor::base(self), field)
+}
+
+///|
+/// A nested write would target the clone emitted for a read. Follow field
+/// paths and source grouping so parentheses do not change the decision.
+fn indexed_receiver(e : @syntax.Expr) -> Bool {
+  match e {
+    ArrayGet(..) => true
+    Group(expr~, ..) | Constraint(expr~, ..) | Field(record=expr, ..) =>
+      indexed_receiver(expr)
+    _ => false
+  }
+}
+
+///|
+priv struct BodyRaises {
+  mut found : Bool
+}
+
+///|
+impl @syntax.IterVisitor for BodyRaises with fn visit_Expr(self, e) {
+  match e {
+    Raise(..) => self.found = true
+    Function(..) => ()
+    _ => @syntax.IterVisitor::visit_Expr(@syntax.IterVisitor::base(self), e)
+  }
+}
+
+///|
+fn raises_in_body(body : @syntax.Expr) -> Bool {
+  let scan = BodyRaises::{ found: false, }
+  @syntax.IterVisitor::visit_Expr(scan, body)
+  scan.found
+}
+
+///|
+/// A Map is a reference in the source language. For now require a fresh,
+/// typed local binding, scalar payloads, and an observed use at every read.
+/// A plain variable occurrence could be an alias, argument or escape.
+/// End the Rust lifetime at the first consuming iteration.
+priv struct LocalMapProof {
+  mut owner : String?
+  mut consumed : Bool
+  mut reject : Bool
+  mut loop_depth : Int32
+}
+
+///|
+impl @syntax.IterVisitor for LocalMapProof with fn visit_Type(self, ty) {
+  if ty is Name(constr_id={ id: Ident(name="Map") | Dot(id="Map", ..), .. }, ..) {
+    self.reject = true
+  }
+  @syntax.IterVisitor::visit_Type(@syntax.IterVisitor::base(self), ty)
+}
+
+///|
+impl @syntax.IterVisitor for LocalMapProof with fn visit_Expr(self, e) {
+  if self.reject {
+    return
+  }
+  match e {
+    Let(
+      pattern=Constraint(
+        pat=Var(binder),
+        ty=Name(constr_id={ id: Ident(name="Map"), .. }, tys~, ..),
+        ..
+      ),
+      expr=init,
+      body~,
+      ..
+    ) => {
+      guard self.owner is None &&
+        tys
+        is More(
+          Name(constr_id={ id: Ident(name="String"), .. }, tys=Empty, ..),
+          tail=More(
+            Name(
+              constr_id={ id: Ident(name="Int" | "Int32"), .. },
+              tys=Empty,
+              ..
+            ),
+            tail=Empty,
+          ),
+        ) &&
+        (
+          init
+          is Apply(
+            func=Constr(
+              constr={ name: { name: "Map", .. }, extra_info: NoExtraInfo, .. },
+              ..
+            ),
+            args=More(
+              { kind: Positional, value: Array(exprs=Empty, ..), },
+              tail=Empty,
+            ),
+            ..
+          ) ||
+          (
+            init is Map(elems~, ..) &&
+            elems
+            .iter()
+            .all(fn(pair) {
+              pair.key is String(_) && pair.expr is Constant(c=Int(_), ..)
+            })
+          )
+        ) else {
+        self.reject = true
+        return
+      }
+      self.owner = Some(binder.name)
+      self.consumed = false
+      @syntax.IterVisitor::visit_Expr(self, body)
+      self.owner = None
+      return
+    }
+    Map(..) | Constr(constr={ name: { name: "Map", .. }, .. }, ..) =>
+      self.reject = true
+    Ident(id={ name: Ident(name~), .. }, ..) if self.owner == Some(name) =>
+      self.reject = true
+    ArraySet(
+      array=Ident(id={ name: Ident(name~), .. }, ..),
+      index=Constant(c=String(_), ..),
+      value~,
+      ..
+    ) if self.owner == Some(name) => {
+      if self.consumed {
+        self.reject = true
+      }
+      @syntax.IterVisitor::visit_Expr(self, value)
+      return
+    }
+    DotApply(
+      self=Ident(id={ name: Ident(name~), .. }, ..),
+      method_name={ name: "length" | "is_empty", .. },
+      args=Empty,
+      return_self=false,
+      ..
+    )
+    | DotApply(
+      self=Ident(id={ name: Ident(name~), .. }, ..),
+      method_name={ name: "get", .. },
+      args=More(
+        { kind: Positional, value: Constant(c=String(_), ..), },
+        tail=Empty,
+      ),
+      return_self=false,
+      ..
+    ) if self.owner == Some(name) => {
+      if self.consumed {
+        self.reject = true
+      }
+      return
+    }
+    ForEach(
+      expr=Ident(id={ name: Ident(name~), .. }, ..),
+      patterns~,
+      body~,
+      else_block=None,
+      init=Empty,
+      continue_block=Empty,
+      where_clause=None,
+      label=None,
+      ..
+    ) if self.owner == Some(name) => {
+      if self.consumed || self.loop_depth != 0 || patterns.length() != 2 {
+        self.reject = true
+      }
+      self.consumed = true
+      @syntax.IterVisitor::visit_Expr(self, body)
+      return
+    }
+    DotApply(method_name={ name: "copy", .. }, ..) if self.owner is Some(_) =>
+      self.reject = true
+    Assign(var_={ name: Ident(name~), .. }, ..) if self.owner == Some(name) =>
+      self.reject = true
+    Function(..) | LetFn(..) if self.owner is Some(_) => self.reject = true
+    _ => ()
+  }
+  let nested = e is (For(..) | ForEach(..) | While(..))
+  if nested {
+    self.loop_depth += 1
+  }
+  @syntax.IterVisitor::visit_Expr(@syntax.IterVisitor::base(self), e)
+  if nested {
+    self.loop_depth -= 1
+  }
+}
+
+///|
+/// A reused spelling would make the ownership certificate ambiguous.
+impl @syntax.IterVisitor for LocalMapProof with fn visit_Binder(self, binder) {
+  if self.owner == Some(binder.name) {
+    self.reject = true
+  }
 }

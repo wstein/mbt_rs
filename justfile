@@ -156,4 +156,7 @@ generate-real-projects:
 test-all: test cargo-test behavioral-test
 
 # CI checks
-ci: fmt-check info-check check test cargo-test behavioral-test
+schema:
+    python3 cmd/mbt2rs-project/check-schema.py
+
+ci: schema fmt-check info-check check test cargo-test behavioral-test

@@ -177,10 +177,9 @@ test "an alias binds both alternatives in a Rust match" {
 
 ///|
 test "an explicit method receiver belongs in an inherent implementation" {
-  assert_roundtrip(
-    "fn Point::x(self : Point) -> Int { self.x }",
-    ["impl Point {", "fn x(self: Point) -> i32", "self.x"],
-  )
+  assert_roundtrip("fn Point::x(self : Point) -> Int { self.x }", [
+    "impl Point {", "fn x(self: Point) -> i32", "self.x",
+  ])
 }
 
 ///|

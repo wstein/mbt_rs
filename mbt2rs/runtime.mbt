@@ -1,29 +1,35 @@
 ///|
-/// Map values have reference identity in MoonBit. Store a shared handle and
-/// finish each borrow before entering user code, including during iteration.
-let shared_map_runtime : String =
-  #|pub struct MbtMap<K, V>(std::rc::Rc<std::cell::RefCell<std::collections::HashMap<K,V>>>);
-  #|impl<K, V> Clone for MbtMap<K, V> {
-  #|    fn clone(&self) -> Self { Self(self.0.clone()) }
-  #|}
-  #|impl<K: Eq + std::hash::Hash, V> MbtMap<K, V> {
+/// Only the local-map proof can select this runtime. Updating a key
+/// preserves its first slot. Iteration moves the vector in insertion order.
+let owned_map_runtime : String =
+  #|pub struct MbtMap<K, V>(Vec<(K,V)>);
+  #|impl<K: Eq, V> MbtMap<K, V> {
   #|    pub fn new() -> Self {
-  #|        Self(std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashMap::new())))
+  #|        Self(Vec::new())
   #|    }
   #|    pub fn from(entries: Vec<(K,V)>) -> Self {
-  #|        Self(std::rc::Rc::new(std::cell::RefCell::new(entries.into_iter().collect())))
+  #|        let mut map = Self::new();
+  #|        for (key, value) in entries { map.insert(key, value); }
+  #|        map
   #|    }
-  #|    pub fn len(&self) -> usize { self.0.borrow().len() }
-  #|    pub fn is_empty(&self) -> bool { self.0.borrow().is_empty() }
-  #|    pub fn insert(&self, key: K, value: V) { self.0.borrow_mut().insert(key, value); }
-  #|    pub fn get(&self, key: K) -> Option<V> where V: Clone {
-  #|        self.0.borrow().get(&key).cloned()
+  #|    pub fn len(&self) -> usize { self.0.len() }
+  #|    pub fn is_empty(&self) -> bool { self.0.is_empty() }
+  #|    pub fn insert(&mut self, key: K, value: V) {
+  #|        let entries = &mut self.0;
+  #|        if let Some((_, current)) = entries.iter_mut().find(|(k, _)| k == &key) {
+  #|            *current = value;
+  #|        } else {
+  #|            entries.push((key, value));
+  #|        }
+  #|    }
+  #|    pub fn get(&self, key: &str) -> Option<V> where K: AsRef<str>, V: Copy {
+  #|        self.0.iter().find(|(k, _)| k.as_ref() == key).map(|(_, v)| *v)
   #|    }
   #|}
-  #|impl<K: Clone, V: Clone> IntoIterator for MbtMap<K, V> {
+  #|impl<K, V> IntoIterator for MbtMap<K, V> {
   #|    type Item = (K, V);
-  #|    type IntoIter = std::collections::hash_map::IntoIter<K, V>;
-  #|    fn into_iter(self) -> Self::IntoIter { self.0.borrow().clone().into_iter() }
+  #|    type IntoIter = std::vec::IntoIter<(K, V)>;
+  #|    fn into_iter(self) -> Self::IntoIter { self.0.into_iter() }
   #|}
 
 ///|
