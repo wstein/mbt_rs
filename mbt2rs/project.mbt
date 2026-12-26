@@ -297,25 +297,15 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
     ignore(self.iter_vars.pop())
   }
   match mapped {
-    Infix(op={ name: Ident(name="+" | "-" | "*" as op), .. }, lhs~, rhs~, loc~) if self.integer_width(
-        lhs,
-      )
-      is Some(width) &&
-      self.integer_width(rhs) == Some(width) => {
-      let method_id = match op {
-        "+" => "wrapping_add"
-        "-" => "wrapping_sub"
-        _ => "wrapping_mul"
-      }
-      Apply(
-        func=Ident(id={ name: Dot(pkg=width, id=method_id), loc, }, loc~),
-        args=@list.List([
-          { kind: Positional, value: lhs, },
-          { kind: Positional, value: rhs, },
-        ]),
-        loc~,
-      )
+    Assign(var_~, expr=rhs, augmented_by=Some(op), loc~) if op.name
+      is Ident(name="+" | "-" | "*") => {
+      // Only a local variable can be read twice for assignment without
+      // duplicating evaluation of a field receiver or an array subscript.
+      let lhs = @syntax.Expr::Ident(id=var_, loc~)
+      let update = @syntax.Expr::Infix(op~, lhs~, rhs~, loc~)
+      Assign(var_~, expr=self.lower_arithmetic(update), augmented_by=None, loc~)
     }
+    Infix(..) => self.lower_arithmetic(mapped)
     DotApply(
       self=Ident(id={ name: Ident(name~), .. }, ..) as value,
       method_name={ name: "all", .. },
@@ -1076,6 +1066,8 @@ impl @syntax.IterVisitor for ProjectAudit with fn visit_Expr(self, expr) {
     // String slices were replaced by UTF-16 helpers during lowering. A
     // remaining slice has no proven Rust index width or ownership policy.
     ArrayGetSlice(..) => self.reject = true
+    Assign(augmented_by=Some(_), ..) | Mutate(augmented_by=Some(_), ..) =>
+      self.reject = true
     Infix(op={ name: Ident(name="+" | "-" | "*"), .. }, ..) =>
       self.reject = true
     Break(label~, ..) => {
@@ -1300,5 +1292,34 @@ fn ProjectLowering::is_text(self : ProjectLowering, e : @syntax.Expr) -> Bool {
       ..
     ) => self.is_text(receiver)
     _ => false
+  }
+}
+
+///|
+fn ProjectLowering::lower_arithmetic(
+  self : ProjectLowering,
+  mapped : @syntax.Expr,
+) -> @syntax.Expr {
+  match mapped {
+    Infix(op={ name: Ident(name="+" | "-" | "*" as op), .. }, lhs~, rhs~, loc~) if self.integer_width(
+        lhs,
+      )
+      is Some(width) &&
+      self.integer_width(rhs) == Some(width) => {
+      let method_id = match op {
+        "+" => "wrapping_add"
+        "-" => "wrapping_sub"
+        _ => "wrapping_mul"
+      }
+      Apply(
+        func=Ident(id={ name: Dot(pkg=width, id=method_id), loc, }, loc~),
+        args=@list.List([
+          { kind: Positional, value: lhs, },
+          { kind: Positional, value: rhs, },
+        ]),
+        loc~,
+      )
+    }
+    _ => mapped
   }
 }

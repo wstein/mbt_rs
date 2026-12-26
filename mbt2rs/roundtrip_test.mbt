@@ -361,3 +361,27 @@ test "an unproven vector slice cannot be used to index with a signed count" {
     msg=result,
   )
 }
+
+///|
+test "compound updates use the assigned local width and reject unknown fields" {
+  for
+    (symbol, intrinsic) in [
+      ("+", "wrapping_add"),
+      ("-", "wrapping_sub"),
+      ("*", "wrapping_mul"),
+    ] {
+    let source = "fn update(x : Int) -> Int { let mut n = x; n \{symbol}= 1; n }"
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+    assert_eq(diagnostics.length(), 0)
+    let result = @mbt2rs.to_rust_project(items, source)
+    assert_true(result.contains("n = i32::\{intrinsic}(n, 1)"), msg=result)
+    let field = "fn adjust(point : Point) -> Unit { point.x \{symbol}= 1 }"
+    let (fields, errors) = @moonbitlang/parser.parse_string(field)
+    assert_eq(errors.length(), 0)
+    let rejected = @mbt2rs.to_rust_project(fields, field)
+    assert_true(
+      rejected.contains("compile_error!(") && rejected.contains(field),
+      msg=rejected,
+    )
+  }
+}

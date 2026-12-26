@@ -198,4 +198,3 @@ test "guard-bound variables and exclusive ranges remain usable" {
     ["let Some(n) = last else {", "for i in 0..n {"],
   )
 }
-

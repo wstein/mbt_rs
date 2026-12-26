@@ -92,6 +92,10 @@ cat > answer.mbt <<'MBT'
 struct Note { text : String }
 fn units(note : Note) -> Int { note.text.length() }
 fn emoji() -> Int { let literal = "🌊"; let renamed = literal; renamed.length() }
+fn increment(x : Int) -> Int { let mut n = x; n += 1; n }
+fn decrement(x : Int) -> Int { let mut n = x; n -= 1; n }
+fn twice(x : Int) -> Int { let mut n = x; n *= 2; n }
+fn offset(s : String) -> Int { if s[:].find("a") is Some(n) { n } else { -1 } }
 fn checked(x : Int, y : Int) -> Int { x + y }
 fn defaulted(arg? : Int = 41) -> Int { arg }
 fn answer() -> Int { defaulted() }
@@ -103,6 +107,10 @@ fn main() {
     assert_eq!(units(Note { text:"🌊".into() }), 2);
     assert_eq!(emoji(), 2);
     assert_eq!(checked(i32::MAX, 1), i32::MIN);
+    assert_eq!(increment(i32::MAX), i32::MIN);
+    assert_eq!(decrement(i32::MIN), i32::MAX);
+    assert_eq!(twice(i32::MAX), -2);
+    assert_eq!(offset("🌱a".to_owned()), 2);
     assert_eq!(answer(), 41);
 }
 RS

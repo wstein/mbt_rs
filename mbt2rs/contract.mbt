@@ -51,7 +51,8 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_Expr(self, expr) {
     Method(type_name=_, method_name=_, loc=_) => true
     DotApply(self=_, method_name=_, args=_, return_self~, loc=_) => !return_self
     As(expr=_, trait_=_, loc=_) => false
-    Mutate(record=_, accessor=_, field=_, augmented_by=_, loc=_) => true
+    Mutate(record=_, accessor=_, field=_, augmented_by~, loc=_) =>
+      augmented_by is None
     Match(expr=_, cases=_, match_loc=_, loc=_) => true
     LexScan(streaming=_, strategy=_, expr=_, match_loc=_, cases=_, loc=_) =>
       false
