@@ -1,6 +1,8 @@
 import {
   "moonbitlang/core/list",
   "moonbitlang/parser/syntax",
+  "moonbitlang/parser/untyped_cst",
+  "moonbitlang/core/encoding/utf8",
   "moonbitlang/parser/attribute",
   "moonbitlang/parser",
 }

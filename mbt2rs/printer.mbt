@@ -856,6 +856,15 @@ pub fn to_rust_project(
 
 ///|
 fn publish_project(impls : @syntax.Impls, source : String?, interfaces : Array[@syntax.Impls]) -> String {
+  let document = match source {
+    Some(text) => {
+      guard read_source(text,impls) is Some(doc) else {
+        return rejected_source(text)
+      }
+      Some(doc)
+    }
+    None => None
+  }
   let out = StringBuilder::StringBuilder()
   let mut index = 0
   let mut emitted_slice = false
@@ -865,8 +874,12 @@ fn publish_project(impls : @syntax.Impls, source : String?, interfaces : Array[@
   let context = project_context(impls)
   let effects = project_effects(impls, interfaces)
   let mut emitted_scope = false
-  for item in impls {
+  for parsed in impls {
     index += 1
+    let item = match document {
+      Some(doc) => doc.declarations[index-1].item
+      None => parsed
+    }
     let loc = item.loc()
     let buf = StringBuilder::StringBuilder()
     effects.rejected = false
@@ -914,24 +927,25 @@ fn publish_project(impls : @syntax.Impls, source : String?, interfaces : Array[@
       project_rejects(lowered) ||
       preview.contains("\u0000") ||
       preview.is_empty() {
-      guard source is Some(text) else {
+      if document is Some(doc) {
+        let decl=doc.declarations[index-1]
+        out.write_string(rejected_source(doc.span(decl.start,decl.stop)))
+      } else {
         out.write_string("compile_error!(\"untranslated MoonBit: original source unavailable for declaration \{index}\");\n")
-        continue
       }
-      let start = text.offset_of_nth_char(loc.start.cnum).unwrap_or(0)
-      let end = text.offset_of_nth_char(loc.end.cnum).unwrap_or(text.length())
-      let original = text[start:end].to_owned()
-      let mut hashes = "#"
-      while original.contains("\"\{hashes}") {
-        hashes += "#"
-      }
-      out.write_string(
-        "compile_error!(r\{hashes}\"untranslated MoonBit\n\{original}\"\{hashes});\n",
-      )
     } else {
       out.write_string(preview)
       out.write_char('\n')
     }
   }
   out.to_string()
+}
+
+///|
+fn rejected_source(original : String) -> String {
+  let mut delimiter = "#"
+  while original.contains("\"\{delimiter}") {
+    delimiter += "#"
+  }
+  "compile_error!(r\{delimiter}\"untranslated MoonBit\n\{original}\"\{delimiter});\n"
 }
