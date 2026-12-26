@@ -132,6 +132,9 @@ pub fn rust_print_expr(
       rust_print_var(buf, op)
       buf.write_char(' ')
       rust_print_expr(buf, rhs, indent~)
+      if lhs is DotApply(method_name={name:"$unit",..},..) && rhs is Constant(c=Char(_),..) {
+        buf.write_string(" as u16")
+      }
     }
     Unary(op~, expr~, ..) => {
       rust_print_var(buf, op)
@@ -586,6 +589,39 @@ pub fn rust_print_expr(
       rust_print_expr(buf,self)
       buf.write_string(" as f64)")
     }
+    DotApply(self=DotApply(method_name={name:"chars",..},..) as iter,method_name={name:"filter",..},args=More({value:Function(func~,..),..},tail=Empty),..) => {
+      rust_print_expr(buf,iter)
+      buf.write_string(".filter(|&")
+      rust_print_closure_params(buf,func.parameters)
+      buf.write_string("| { ")
+      rust_print_expr(buf,func.body)
+      buf.write_string(" })")
+    }
+    DotApply(self~,method_name={name:"$usize",..},..) => {
+      buf.write_string("((")
+      rust_print_expr(buf,self)
+      buf.write_string(") as usize)")
+    }
+    DotApply(self~,method_name={name:"$i32",..},..) => {
+      buf.write_string("((")
+      rust_print_expr(buf,self)
+      buf.write_string(") as i32)")
+    }
+    DotApply(self~,method_name={name:"$unit",..}, args=More({value,..},..),..) => {
+      rust_print_expr(buf,self)
+      buf.write_string(".encode_utf16().nth((")
+      rust_print_expr(buf,value)
+      buf.write_string(") as usize).expect(\"string index out of bounds\")")
+    }
+    DotApply(self~,method_name={name:"$trim"|"$trim_start"|"$trim_end" as op,..},args=More({value,..},..),..) => {
+      rust_print_expr(buf,self)
+      buf.write_string(match op { "$trim_start"=> ".trim_start_matches("
+"$trim_end" => ".trim_end_matches("
+_=>".trim_matches(" })
+      buf.write_string("|ch| ")
+      rust_print_expr(buf,value)
+      buf.write_string(".contains(ch))")
+    }
     DotApply(self~, method_name={ name: "$await", .. }, ..) => {
       rust_print_expr(buf, self)
       buf.write_string(".await")
@@ -598,7 +634,7 @@ pub fn rust_print_expr(
       rust_print_expr(buf, self)
       buf.write_char('.')
       let mapped = if is_split_iterator(self) &&
-        ["filter", "map", "collect"].contains(method_name.name) {
+        ["filter", "map", "collect","all","any"].contains(method_name.name) {
         if method_name.name == "collect" {
           "collect::<Vec<_>>"
         } else {
@@ -1078,7 +1114,7 @@ fn rust_print_closure_params(
 ///|
 fn is_split_iterator(expr : @syntax.Expr) -> Bool {
   match expr {
-    DotApply(method_name={ name: "split", .. }, ..) => true
+    DotApply(method_name={ name: "split" | "chars" | "cloned", .. }, ..) => true
     DotApply(self~, method_name={ name: "filter" | "map", .. }, ..) =>
       is_split_iterator(self)
     _ => false

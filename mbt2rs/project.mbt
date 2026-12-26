@@ -2,11 +2,13 @@
 /// A String is not IntoIterator in Rust. Only use chars() when the signature
 /// identifies a string. Arrays and maps keep their own iteration protocols.
 priv struct ProjectLowering {
+  char_vectors : Array[String]
   strings : Array[String]
   iter_vars : Array[String]
   context : ProjectContext
   raising : Bool
   string_result : Bool
+  owned_tuple : Bool
   maps : Array[String]
   records : Map[String, String]
   slice_used : Ref[Bool]
@@ -92,14 +94,113 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       loc~,
     )
   }
+  let char_depth = self.char_vectors.length()
+  if expr
+    is Let(
+      pattern=Var(binder),
+      expr=DotApply(
+        method_name={ name: "collect", .. },
+        self=DotApply(
+          method_name={ name: "filter", .. },
+          self=DotApply(
+            self=Ident(id={ name: Ident(name~), .. }, ..),
+            method_name={ name: "iter", .. },
+            ..
+          ),
+          ..
+        ),
+        ..
+      ),
+      ..
+    ) &&
+    self.strings.contains(name) {
+    self.char_vectors.push(binder.name)
+  }
+  let string_depth = self.strings.length()
+  if expr is Let(pattern=Var(binder), expr=value, ..) &&
+    (
+      value is Constant(c=String(_), ..) ||
+      value
+      is DotApply(
+        method_name={
+          name: "to_owned"
+          | "to_string"
+          | "trim"
+          | "trim_start"
+          | "trim_end",
+          ..
+        },
+        ..
+      ) ||
+      (
+        value is Apply(func=Ident(id={ name: Ident(name~), .. }, ..), ..) &&
+        self.context.string_funcs.contains(name)
+      )
+    ) {
+    self.strings.push(binder.name)
+  }
   let mapped = @syntax.MapVisitor::visit_Expr(
     @syntax.MapVisitor::base(self),
     expr,
   )
+  while self.char_vectors.length() > char_depth {
+    ignore(self.char_vectors.pop())
+  }
+  while self.strings.length() > string_depth {
+    ignore(self.strings.pop())
+  }
   while self.iter_vars.length() > loop_depth {
     ignore(self.iter_vars.pop())
   }
   match mapped {
+    DotApply(
+      self=Ident(id={ name: Ident(name~), .. }, ..) as value,
+      method_name={ name: "all", .. },
+      args~,
+      ..
+    ) if self.char_vectors.contains(name) =>
+      rust_method(
+        rust_method(rust_method(value, "iter", []), "cloned", []),
+        "all",
+        args.iter().map(a => a.value).collect(),
+      )
+    DotApply(
+      self=input,
+      method_name={ name: "contains", .. },
+      args=More(
+        {
+          value: DotApply(method_name={ name: "to_string", .. }, ..) as text_arg,
+          ..
+        },
+        tail=Empty,
+      ),
+      ..
+    ) => rust_method(input, "contains", [rust_method(text_arg, "as_str", [])])
+    DotApply(self=input, method_name={ name: "iter", .. }, args=Empty, ..) if input
+      is Ident(id={ name: Ident(name~), .. }, ..) &&
+      self.strings.contains(name) => rust_method(input, "chars", [])
+    DotApply(
+      self=input,
+      method_name={ name: "trim" | "trim_start" | "trim_end" as trim, .. },
+      args=More({ kind: Labelled({ name: "chars", .. }), value, }, tail=Empty),
+      ..
+    ) => rust_method(input, "$" + trim, [value])
+    Tuple(exprs~, loc~) if self.owned_tuple =>
+      Tuple(
+        exprs=exprs.map(fn(e) {
+          if e is Constant(c=String(_), ..) {
+            rust_method(e, "to_owned", [])
+          } else {
+            e
+          }
+        }),
+        loc~,
+      )
+    ArrayGet(
+      array=Ident(id={ name: Ident(name~), .. }, ..) as value,
+      index~,
+      ..
+    ) if self.strings.contains(name) => rust_method(value, "$unit", [index])
     Mutate(
       record=Ident(id={ name: Ident(name~), .. }, ..) as receiver,
       accessor=Label(label),
@@ -405,7 +506,12 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
           input is Ident(id={ name: Ident(name~), .. }, ..) &&
           self.strings.contains(name)
         )
-      ) => rust_method(rust_method(input, "encode_utf16", []), "count", [])
+      ) =>
+      rust_method(
+        rust_method(rust_method(input, "encode_utf16", []), "count", []),
+        "$i32",
+        [],
+      )
     ArrayGetSlice(
       array=Ident(id={ name: Ident(name~), .. }, ..) as input,
       start_index~,
@@ -431,8 +537,8 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
         func=Ident(id={ name: Ident(name="mbt_string_slice"), loc, }, loc~),
         args=@list.List([
           { kind: Positional, value: borrowed, },
-          { kind: Positional, value: start, },
-          { kind: Positional, value: end, },
+          { kind: Positional, value: rust_method(start, "$usize", []), },
+          { kind: Positional, value: rust_method(end, "$usize", []), },
         ]),
         loc~,
       )
@@ -514,6 +620,7 @@ fn lower_project_item(
       ..
     )
   let visitor = ProjectLowering::{
+    char_vectors: [],
     strings,
     iter_vars: [],
     maps,
@@ -521,6 +628,11 @@ fn lower_project_item(
     slice_used: context.slice_used,
     context,
     raising,
+    owned_tuple: item
+    is TopFuncDef(
+      fun_decl={ return_type: Some(Option(ty=Tuple(..), ..) | Tuple(..)), .. },
+      ..
+    ),
     string_result: item
     is TopFuncDef(
       fun_decl={
@@ -554,6 +666,7 @@ priv struct ProjectContext {
   clock_used : Ref[Bool]
   map_used : Ref[Bool]
   shared_records : Array[String]
+  string_funcs : Array[String]
   string_fields : Map[(String, String), Bool]
   owned_fields : Map[(String, String), Bool]
   function_params : Map[String, Array[String]]
@@ -566,11 +679,17 @@ priv struct ProjectContext {
 fn project_context(impls : @syntax.Impls) -> ProjectContext {
   let records = []
   let shared_records = []
+  let string_funcs = []
   let string_fields : Map[(String, String), Bool] = Map([])
   let owned_fields : Map[(String, String), Bool] = Map([])
   let function_params : Map[String, Array[String]] = Map([])
   let unit_errors : Map[String, String] = Map([])
   for item in impls {
+    if item is TopFuncDef(fun_decl~, ..) &&
+      fun_decl.return_type is Some(Name(constr_id~, ..)) &&
+      constr_id.id is Ident(name="String") {
+      string_funcs.push(fun_decl.name.name)
+    }
     if item is TopFuncDef(fun_decl~, ..) && fun_decl.decl_params is Some(params) {
       function_params[fun_decl.name.name] = params
         .iter()
@@ -626,6 +745,7 @@ fn project_context(impls : @syntax.Impls) -> ProjectContext {
     map_used: Ref(false),
     owned_fields,
     string_fields,
+    string_funcs,
     function_params,
   }
 }
@@ -641,6 +761,13 @@ fn wrap_tail(expr : @syntax.Expr, raising : Bool) -> @syntax.Expr {
       LetMut(binder~, ty~, expr~, body=wrap_tail(body, raising), loc~)
     Sequence(exprs~, last_expr~, loc~) =>
       Sequence(exprs~, last_expr=wrap_tail(last_expr, raising), loc~)
+    If(cond~, ifso~, ifnot=Some(other), loc~) if !raising =>
+      If(
+        cond~,
+        ifso=wrap_tail(ifso, raising),
+        ifnot=Some(wrap_tail(other, raising)),
+        loc~,
+      )
     Raise(..) | Return(..) => expr
     Constant(c=String(_), ..) if !raising => rust_method(expr, "to_owned", [])
     _ if !raising => expr
@@ -753,6 +880,12 @@ impl @syntax.IterVisitor for ProjectAudit with fn visit_Expr(self, expr) {
         (while_else is Some(_) && self.breaks > before_break) {
         self.reject = true
       }
+    DotApply(
+      method_name={ name: "trim" | "trim_start" | "trim_end", .. },
+      args=More({ kind: Labelled({ name: "chars", .. }), .. }, tail=Empty),
+      return_self=false,
+      ..
+    ) => ()
     DotApply(
       method_name={ name: "replace", .. },
       args=More(
