@@ -25,3 +25,14 @@ let shared_map_runtime : String =
   #|    type IntoIter = std::collections::hash_map::IntoIter<K, V>;
   #|    fn into_iter(self) -> Self::IntoIter { self.0.borrow().clone().into_iter() }
   #|}
+
+///|
+/// The imported clocks report elapsed milliseconds since the Unix epoch.
+let clock_runtime : String =
+  #|fn mbt_now_ms() -> i64 {
+  #|    let elapsed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+  #|    match elapsed {
+  #|        Ok(time) => time.as_millis() as i64,
+  #|        Err(error) => -(error.duration().as_millis() as i64),
+  #|    }
+  #|}

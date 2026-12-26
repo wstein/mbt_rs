@@ -26,7 +26,7 @@ impl Json {
     fn array(values: impl IntoIterator<Item = Json>) -> Self {
         Self::Values(values.into_iter().collect())
     }
-    fn object(fields: MbtMap<String, Json>) -> Self {
+    fn object(fields: impl IntoIterator<Item = (String, Json)>) -> Self {
         Self::Fields(fields.into_iter().collect())
     }
 }

@@ -19,6 +19,14 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
     constr_id.id is Ident(name="Map") {
     self.maps.push(binder.name)
   }
+  if expr
+    is Let(
+      pattern=Var(binder),
+      expr=DotApply(method_name={ name: "copy", .. }, ..),
+      ..
+    ) {
+    self.maps.push(binder.name)
+  }
   let loop_depth = self.iter_vars.length()
   if expr is ForEach(patterns~, ..) {
     for pattern in patterns {
@@ -35,6 +43,45 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
     ignore(self.iter_vars.pop())
   }
   match mapped {
+    Apply(
+      func=Ident(id={ name: Dot(pkg="async" | "env", id="now"), .. }, ..),
+      args~,
+      loc~,
+    ) if args.is_empty() => {
+      self.context.clock_used.val = true
+      Apply(
+        func=Ident(id={ name: Ident(name="mbt_now_ms"), loc, }, loc~),
+        args~,
+        loc~,
+      )
+    }
+    Let(
+      pattern=Constraint(pat=Var(binder), ty=Name(constr_id~, ..) as ty, ..),
+      expr=Array(exprs=Empty, ..) as init,
+      body~,
+      loc~,
+    ) if constr_id.id is Ident(name="Array") =>
+      LetMut(binder~, ty=Some(ty), expr=init, body~, loc~)
+    Let(
+      pattern=Var(binder),
+      expr=DotApply(method_name={ name: "copy", .. }, ..) as value,
+      body~,
+      loc~,
+    ) => LetMut(binder~, ty=None, expr=value, body~, loc~)
+    If(
+      cond=Infix(
+        op={ name: Ident(name="&&"), .. },
+        lhs~,
+        rhs=Is(..) as bound,
+        ..
+      ),
+      ifso~,
+      ifnot=None,
+      loc~,
+    ) => {
+      let inside = @syntax.Expr::If(cond=bound, ifso~, ifnot=None, loc~)
+      If(cond=lhs, ifso=inside, ifnot=None, loc~)
+    }
     Match(expr~, cases~, match_loc~, loc~) if cases
       .iter()
       .any(fn(arm) { arm.body is Constant(c=String(_), ..) }) => {
@@ -427,6 +474,7 @@ fn interpolation_expr(source : String) -> @syntax.Expr? {
 
 ///|
 priv struct ProjectContext {
+  clock_used : Ref[Bool]
   map_used : Ref[Bool]
   shared_records : Array[String]
   string_fields : Map[(String, String), Bool]
@@ -496,6 +544,7 @@ fn project_context(impls : @syntax.Impls) -> ProjectContext {
     records,
     unit_errors,
     slice_used: Ref(false),
+    clock_used: Ref(false),
     map_used: Ref(false),
     owned_fields,
     string_fields,

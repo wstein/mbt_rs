@@ -21,9 +21,17 @@ test "CI scheduling comparison" {
     let take = runs.take(head, now)
     println("OBS " + take.to_string() + " " + runs.due.to_string() + " " + runs.again.unwrap_or(-1L).to_string() + " " + runs.head + " " + runs.limit.to_string())
   }
+  runs.due = 9223372036854775807L
+  runs.why = "rate"
+  println("ANSWER " + runs.answer(commit=fn(sha) { "alias:" + sha }).stringify())
+  runs.loading = true
+  println("ANSWER " + runs.answer(commit=fn(sha) { "alias:" + sha }).stringify())
+  runs.loading = false
   let start = 100L
   let row : Json = {"sha":"aa","workflows":[{"name":"checks","url":"https://ci","status":"running","attempt":1}]}
-  runs.commits = Some([row])
+  runs.commits = Some([row, {"sha":""}])
+  println("ANSWER " + runs.answer(commit=fn(sha) { "alias:" + sha }).stringify())
+  println("ANSWER " + runs.answer(commit=fn(sha) { "next:" + sha }).stringify())
   for time in [start, start + 3600000L, start + 3600001L] {
     runs.due = time + 1800000L
     runs.settle(time)
@@ -42,8 +50,9 @@ MBT
 grep '^OBS ' "$tmp/log" > "$tmp/moon"
 test "$(wc -l < "$tmp/moon")" = 13
 cat "$(dirname "$0")/json-support.rs" > "$tmp/compare.rs"
-sed -n '1,/^\/\/ MoonBit declaration 3,/p; /^\/\/ MoonBit declaration 4,/,/^\/\/ MoonBit declaration 6,/p' "$generated/ci.rs" >> "$tmp/compare.rs"
+sed -n '1,/^\/\/ MoonBit declaration 6,/p' "$generated/ci.rs" >> "$tmp/compare.rs"
 cat >> "$tmp/compare.rs" <<'RS'
+use Json::Fields as Object;
 fn main() {
     let mut runs = CiRuns::new(None);
     for (head, now, loading) in [
@@ -56,13 +65,21 @@ fn main() {
         let take = runs.take(head.into(), now);
         println!("OBS {take} {} {} {} {}", runs.due, runs.again.unwrap_or(-1), runs.head, runs.limit);
     }
+    runs.due = i64::MAX;
+    runs.why = "rate".into();
+    println!("ANSWER {}", runs.answer(|sha| format!("alias:{sha}")));
+    runs.loading = true;
+    println!("ANSWER {}", runs.answer(|sha| format!("alias:{sha}")));
+    runs.loading = false;
     let start = 100i64;
     let flow = Json::Fields(BTreeMap::from([
         ("name".into(), Json::string("checks")), ("url".into(), Json::string("https://ci")),
         ("status".into(), Json::string("running")), ("attempt".into(), Json::Number(1))
     ]));
     let row = Json::Fields(BTreeMap::from([("sha".into(), Json::string("aa")), ("workflows".into(), Json::array([flow]))]));
-    runs.commits = Some(vec![row]);
+    runs.commits = Some(vec![row, Json::Fields(BTreeMap::from([("sha".into(), Json::string(""))]))]);
+    println!("ANSWER {}", runs.answer(|sha| format!("alias:{sha}")));
+    println!("ANSWER {}", runs.answer(|sha| format!("next:{sha}")));
     for time in [start, start + 3600000, start + 3600001] {
         runs.due = time + 1800000;
         runs.settle(time);
@@ -76,7 +93,17 @@ fn main() {
 RS
 rustc --edition 2024 "$tmp/compare.rs" -o "$tmp/compare"
 "$tmp/compare" > "$tmp/rust"
-diff -u "$tmp/moon" "$tmp/rust"
+grep '^OBS ' "$tmp/rust" > "$tmp/schedule"
+diff -u "$tmp/moon" "$tmp/schedule"
+python3 - "$tmp/log" "$tmp/rust" <<'PY'
+import json, pathlib, sys
+def answers(path):
+    results = [json.loads(line[7:]) for line in pathlib.Path(path).read_text().splitlines() if line.startswith("ANSWER ")]
+    assert len(results) == 4, results
+    return results
+original, rust = map(answers, sys.argv[1:])
+assert original == rust, (original, rust)
+PY
 sed 's/now >= at/now > at/' "$tmp/compare.rs" > "$tmp/mutated.rs"
 rustc --edition 2024 "$tmp/mutated.rs" -o "$tmp/mutated"
 "$tmp/mutated" > "$tmp/wrong"
