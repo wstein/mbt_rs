@@ -1077,9 +1077,7 @@ test "WI110 draft keeps strict causes and translates unproven items in place" {
   let strict = @mbt2rs.to_rust_project(items, source, report~)
   let reasons : Array[String] = []
   let draft = @mbt2rs.to_rust_project(items, source, draft=true, report=reasons)
-  for helper in ["mbt_string_slice", "mbt_string_find", "MbtMap"] {
-    assert_true(draft.has_prefix("// Draft runtime helpers:") && draft.contains(helper))
-  }
+  assert_false(draft.contains("// Draft runtime helpers:"))
   assert_eq(report.length(), 3, msg=strict)
   assert_eq(reasons, report)
   assert_eq(strict.split("compile_error!(").count(), 4)
@@ -1406,4 +1404,32 @@ test "WI110 draft lists trim sites when a later gate rejects a lowered body" {
     draft.contains("//   line 3: operator +:"),
     msg=draft,
   )
+}
+
+///|
+test "draft identifies only missing runtime helpers" {
+  for
+    (source, expected) in [
+      ("fn f(x : Int) -> UInt64 { let y = x |> g; @env.now() }", "mbt_now_ms"),
+      ("fn f() -> Int { 42 }", ""),
+      (
+        "fn clock() -> UInt64 { @env.now() }\nfn f(x : Int) -> UInt64 { let y = x |> g; @env.now() }",
+        "",
+      ),
+      ("fn f() -> Int { 42 }\nfn bad() -> Int { ... }", ""),
+    ] {
+    let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+    assert_eq(diagnostics.length(), 0)
+    let draft = @mbt2rs.to_rust_project(items, source, draft=true)
+    if expected == "" {
+      assert_false(draft.contains("// Draft runtime helpers:"), msg=draft)
+    } else {
+      assert_true(
+        draft.has_prefix(
+          "// Draft runtime helpers: " + expected + " may need definitions.\n",
+        ),
+        msg=draft,
+      )
+    }
+  }
 }

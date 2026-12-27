@@ -104,6 +104,7 @@ moon run --target native cmd/mbt2rs-project -- /path/to/project.json --draft
 ```
 
 The default stays strict. The draft uses the same checks and stderr report.
+When sketches use runtime helpers missing from the file, the first comment names them.
 At every rejected declaration, `// UNPROVEN:` repeats the first blocking reason.
 The preceding comments list the checks that failed, by source line and
 zero-based character offset. Multiple failures on one line have separate

@@ -891,6 +891,7 @@ fn publish_project(
   let out = StringBuilder::StringBuilder()
   let notes = physical_notes(document)
   let mut index = 0
+  let sketches = StringBuilder()
   let mut emitted_slice = false
   let mut emitted_map = false
   let mut emitted_clock = false
@@ -1068,6 +1069,7 @@ fn publish_project(
           } else {
             preview
           }
+          sketches.write_string(sketch)
           out.write_string(without_issues(sketch))
           out.write_char('\n')
         } else {
@@ -1093,8 +1095,29 @@ fn publish_project(
   }
   notes.outside(out, 2147483647)
   let output = out.to_string()
-  if draft && output.contains("// UNPROVEN: ") {
-    "// Draft runtime helpers: mbt_string_slice, mbt_string_find, MbtMap may need definitions.\n" + output
+  if !draft {
+    return output
+  }
+  let used = sketches.to_string()
+  let missing : Array[String] = []
+  for
+    (name, pattern, defined) in [
+      ("mbt_string_slice", "mbt_string_slice(", emitted_slice),
+      ("mbt_string_find", "mbt_string_find(", emitted_slice),
+      ("MbtMap", "MbtMap", emitted_map),
+      ("mbt_now_ms", "mbt_now_ms(", emitted_clock),
+      ("mbt_prefix", ".mbt_prefix(", emitted_prefix),
+      ("MbtScope", "MbtScope::", emitted_scope),
+    ] {
+    if !defined && used.contains(pattern) {
+      missing.push(name)
+    }
+  }
+  if !missing.is_empty() {
+    "// Draft runtime helpers: " +
+    missing.join(", ") +
+    " may need definitions.\n" +
+    output
   } else {
     output
   }
