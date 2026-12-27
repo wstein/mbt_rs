@@ -1438,13 +1438,30 @@ test "draft identifies only missing runtime helpers" {
 test "draft interpolation gaps refer to source lines" {
   let source =
     #|fn[T] show(a : T, b : T) -> String {
-    #|  let n = "\{a.length()}"
-    #|  "\{a < b}"
+    #|  let n = "\{a < b}"
+    #|  let c = "\{a.length()}"
+    #|  "\{-a}"
     #|}
   let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
   assert_eq(diagnostics.length(), 0)
+  let report : Array[String] = []
+  ignore(@mbt2rs.to_rust_project(items, source, report~))
+  assert_true(report[0].contains("unary minus"), msg=report[0])
   let draft = @mbt2rs.to_rust_project(items, source, draft=true)
-  assert_true(draft.contains("line 2: length:"), msg=draft)
-  assert_true(draft.contains("line 3: comparison:"), msg=draft)
+  assert_true(draft.contains("line 4: unary minus"), msg=draft)
+  assert_true(draft.contains("source offset 73)"), msg=draft)
+  assert_true(draft.contains("line 3: length:"), msg=draft)
+  assert_true(draft.contains("line 2: comparison:"), msg=draft)
   assert_false(draft.contains("//   line 1:"), msg=draft)
+}
+
+///|
+test "strict interpolation reports the outer refusal first" {
+  let source =
+    #|fn show(a : String, b : String) -> String { "\{a < b}" }
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let report : Array[String] = []
+  ignore(@mbt2rs.to_rust_project(items, source, report~))
+  assert_true(report[0].contains("interpolation:"), msg=report[0])
 }

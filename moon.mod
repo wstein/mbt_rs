@@ -3,6 +3,7 @@ name = "mizchi/mbt_rs"
 version = "0.3.1"
 
 import {
+  "moonbitlang/lexer@0.4.5",
   "moonbitlang/parser@0.4.9",
 }
 

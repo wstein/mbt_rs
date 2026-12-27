@@ -333,7 +333,6 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
         return self.unsupported(
           Hole(kind=Incomplete, loc~),
           "interpolation: scalar or text formatting not proved",
-          mapped=@syntax.Expr::Interp(elems=self.lower_fragments(elems), loc~),
           original=expr,
         )
       }
@@ -1370,7 +1369,11 @@ fn ProjectLowering::lower_fragments(
 ) -> @list.List[@syntax.InterpElem] {
   elems.map(fn(elem) {
     if elem is Source(src) {
-      if interpolation_expr(src.source, start=(src.loc.start.lnum, src.loc.start.cnum)) is Some(expr) {
+      if interpolation_expr(
+          src.source,
+          start=(src.loc.start.lnum, src.loc.start.cnum),
+        )
+        is Some(expr) {
         return @syntax.InterpElem::Expr(
           expr=@syntax.MapVisitor::visit_Expr(self, expr),
           loc=src.loc,
@@ -1382,17 +1385,20 @@ fn ProjectLowering::lower_fragments(
 }
 
 ///|
-/// The syntax parser keeps interpolations as source fragments. Parse one
-/// expression in a function context and reject extra declarations.
-fn interpolation_expr(source : String, start~ : (Int, Int) = (1, 0)) -> @syntax.Expr? {
+/// Parse with the original fragment coordinates so nested sites keep their offsets.
+fn interpolation_expr(
+  source : String,
+  start~ : (Int32, Int32) = (1, 0),
+) -> @syntax.Expr? {
   let (line, offset) = start
-  let prefix = "fn f(){"
-  let padding = (offset - prefix.length() - line + 1).max(0)
-  let (parsed, errors) = @moonbitlang/parser.parse_string(
-    prefix + "\n".repeat(line - 1) + " ".repeat(padding) + source + " }",
-  )
-  if errors.is_empty() &&
-    parsed is More(TopFuncDef(decl_body=DeclBody(expr~), ..), tail=Empty) {
+  let lexed = @lexer.tokens_from_string(source, comment=true, start_pos={
+    fname: "",
+    lnum: line,
+    bol: 0,
+    cnum: offset,
+  })
+  let (expr, errors) = @handrolled_parser.parse_expr(lexed.tokens)
+  if errors.is_empty() && lexed.errors.is_empty() {
     Some(expr)
   } else {
     None
@@ -2386,6 +2392,9 @@ fn ProjectLowering::unsupported(
     sites.add(expr_position(original.unwrap_or(hole)), reason)
     // Keep visiting arguments of a rejected call in the diagnostic pass.
     // Later refusals already have visited the original children.
+    if original is Some(Interp(elems~, loc~)) {
+      return Interp(elems=self.lower_fragments(elems), loc~)
+    }
     if mapped is Some(retained) {
       return retained
     }
