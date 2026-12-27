@@ -1092,7 +1092,12 @@ fn publish_project(
     }
   }
   notes.outside(out, 2147483647)
-  out.to_string()
+  let output = out.to_string()
+  if draft && output.contains("// UNPROVEN: ") {
+    "// Draft runtime helpers: mbt_string_slice, mbt_string_find, MbtMap may need definitions.\n" + output
+  } else {
+    output
+  }
 }
 
 ///|

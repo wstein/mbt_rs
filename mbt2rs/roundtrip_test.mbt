@@ -1077,6 +1077,9 @@ test "WI110 draft keeps strict causes and translates unproven items in place" {
   let strict = @mbt2rs.to_rust_project(items, source, report~)
   let reasons : Array[String] = []
   let draft = @mbt2rs.to_rust_project(items, source, draft=true, report=reasons)
+  for helper in ["mbt_string_slice", "mbt_string_find", "MbtMap"] {
+    assert_true(draft.has_prefix("// Draft runtime helpers:") && draft.contains(helper))
+  }
   assert_eq(report.length(), 3, msg=strict)
   assert_eq(reasons, report)
   assert_eq(strict.split("compile_error!(").count(), 4)
