@@ -333,6 +333,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
         return self.unsupported(
           Hole(kind=Incomplete, loc~),
           "interpolation: scalar or text formatting not proved",
+          mapped=@syntax.Expr::Interp(elems=self.lower_fragments(elems), loc~),
           original=expr,
         )
       }
@@ -1239,17 +1240,7 @@ impl @syntax.MapVisitor for ProjectLowering with fn visit_Expr(self, expr) {
       )
     }
     Interp(elems~, loc~) => {
-      let parts = elems.map(fn(elem) {
-        if elem is Source(src) {
-          if interpolation_expr(src.source) is Some(expr) {
-            return @syntax.InterpElem::Expr(
-              expr=@syntax.MapVisitor::visit_Expr(self, expr),
-              loc=src.loc,
-            )
-          }
-        }
-        elem
-      })
+      let parts = self.lower_fragments(elems)
       Interp(elems=parts, loc~)
     }
     ForEach(
@@ -1373,11 +1364,32 @@ fn lower_project_item(
 }
 
 ///|
+fn ProjectLowering::lower_fragments(
+  self : ProjectLowering,
+  elems : @list.List[@syntax.InterpElem],
+) -> @list.List[@syntax.InterpElem] {
+  elems.map(fn(elem) {
+    if elem is Source(src) {
+      if interpolation_expr(src.source, start=(src.loc.start.lnum, src.loc.start.cnum)) is Some(expr) {
+        return @syntax.InterpElem::Expr(
+          expr=@syntax.MapVisitor::visit_Expr(self, expr),
+          loc=src.loc,
+        )
+      }
+    }
+    elem
+  })
+}
+
+///|
 /// The syntax parser keeps interpolations as source fragments. Parse one
 /// expression in a function context and reject extra declarations.
-fn interpolation_expr(source : String) -> @syntax.Expr? {
+fn interpolation_expr(source : String, start~ : (Int, Int) = (1, 0)) -> @syntax.Expr? {
+  let (line, offset) = start
+  let prefix = "fn f(){"
+  let padding = (offset - prefix.length() - line + 1).max(0)
   let (parsed, errors) = @moonbitlang/parser.parse_string(
-    "fn interpolation() { " + source + " }",
+    prefix + "\n".repeat(line - 1) + " ".repeat(padding) + source + " }",
   )
   if errors.is_empty() &&
     parsed is More(TopFuncDef(decl_body=DeclBody(expr~), ..), tail=Empty) {

@@ -352,7 +352,7 @@ impl @syntax.IterVisitor for SourceAudit with fn visit_InterpElem(self, part) {
     Literal(repr=_, loc=_) => ()
     Expr(expr~, loc=_) => @syntax.IterVisitor::visit_Expr(self, expr)
     Source(fragment) =>
-      if interpolation_expr(fragment.source) is Some(parsed) {
+      if interpolation_expr(fragment.source, start=(fragment.loc.start.lnum, fragment.loc.start.cnum)) is Some(parsed) {
         @syntax.IterVisitor::visit_Expr(self, parsed)
       } else {
         self.refuse(

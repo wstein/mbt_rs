@@ -1433,3 +1433,18 @@ test "draft identifies only missing runtime helpers" {
     }
   }
 }
+
+///|
+test "draft interpolation gaps refer to source lines" {
+  let source =
+    #|fn[T] show(a : T, b : T) -> String {
+    #|  let n = "\{a.length()}"
+    #|  "\{a < b}"
+    #|}
+  let (items, diagnostics) = @moonbitlang/parser.parse_string(source)
+  assert_eq(diagnostics.length(), 0)
+  let draft = @mbt2rs.to_rust_project(items, source, draft=true)
+  assert_true(draft.contains("line 2: length:"), msg=draft)
+  assert_true(draft.contains("line 3: comparison:"), msg=draft)
+  assert_false(draft.contains("//   line 1:"), msg=draft)
+}
